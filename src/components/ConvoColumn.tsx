@@ -916,7 +916,7 @@ const TurnBlock = React.memo(function TurnBlock({
             {steps.slice(-STEPS_SHOWN).map((t) => (
               <li key={t.pair.requested.id}>
                 <span className="k">{t.label}</span>
-                <code title={t.target}>{t.target}</code>
+                <code title={t.full ?? t.target}>{t.target}</code>
                 <span className={t.result?.failed ? 'bad' : 'dim'} title={t.result?.why}>
                   {t.result?.text ?? 'running'}
                   {/* The first sentence: what follows is advice to the agent. */}

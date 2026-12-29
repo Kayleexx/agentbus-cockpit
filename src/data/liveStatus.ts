@@ -68,6 +68,8 @@ export interface ToolCard {
   label: string;
   // The file path (shortened to the turn's folder), the command, or the pattern.
   target: string;
+  // The whole target, for hover, when the shown one was cut.
+  full?: string;
   // Edit: the lines taken out and put in, from the tool input.
   diff?: { del: string[]; add: string[] };
   // Write: the new file's lines.
@@ -146,12 +148,13 @@ function toolPath(path: string, folder?: string): string {
   return path.startsWith('/') && parts.length > 3 ? `…/${parts.slice(-2).join('/')}` : path;
 }
 
-export function describeTool(req: CockpitEvent, folder?: string): Pick<ToolCard, 'label' | 'target' | 'diff' | 'write' | 'script'> {
+export function describeTool(req: CockpitEvent, folder?: string): Pick<ToolCard, 'label' | 'target' | 'full' | 'diff' | 'write' | 'script'> {
   const name = req.tool_name || 'tool';
   const inp = input(req);
   if (FILE_TOOLS[name]) {
     const path = str(inp.file_path) ?? str(inp.notebook_path) ?? '';
-    const out: Pick<ToolCard, 'label' | 'target' | 'diff' | 'write' | 'script'> = { label: FILE_TOOLS[name], target: toolPath(path, folder) };
+    const out: Pick<ToolCard, 'label' | 'target' | 'full' | 'diff' | 'write' | 'script'> = { label: FILE_TOOLS[name], target: toolPath(path, folder) };
+    if (!folder && out.target !== path) out.full = path;
     if (name === 'Edit' && (str(inp.old_string) !== undefined || str(inp.new_string) !== undefined)) {
       out.diff = { del: lines(str(inp.old_string)), add: lines(str(inp.new_string)) };
     } else if (name === 'MultiEdit' && Array.isArray(inp.edits)) {
@@ -171,7 +174,9 @@ export function describeTool(req: CockpitEvent, folder?: string): Pick<ToolCard,
   if (SEARCH_TOOLS.has(name)) {
     const pattern = str(inp.pattern) ?? '';
     const where = str(inp.path);
-    return { label: 'Search', target: where ? `${pattern} in ${toolPath(where, folder)}` : pattern };
+    if (!where) return { label: 'Search', target: pattern };
+    const shown = toolPath(where, folder);
+    return { label: 'Search', target: `${pattern} in ${shown}`, full: !folder && shown !== where ? `${pattern} in ${where}` : undefined };
   }
   if (SCRIPT_TOOLS.has(name) && typeof req.tool_input === 'string') {
     return { label: name, target: '', script: req.tool_input };

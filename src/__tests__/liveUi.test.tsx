@@ -91,6 +91,32 @@ describe('live status on screen', () => {
     r.unmount();
   });
 
+  it('keeps the whole path on hover when the shown one is cut', async () => {
+    vi.useFakeTimers();
+    const rows = events.slice(0, cut);
+    at(rows[rows.length - 1], 1000);
+    // The service's turn row can come without a folder.
+    const base = new ReplayDataSource(jsonl(rows));
+    const { source } = liveReplay(rows, {
+      getTurns: async (id) => {
+        const list = await base.getTurns(id);
+        return { ...list, turns: list.turns.map((t) => ({ ...t, folder: undefined })) };
+      },
+    });
+    const r = await render(<App dataSource={source} />);
+    await flush();
+    await flush();
+    await flush();
+    const whole = rows.find((e) => e.kind === 'tool.requested' && e.tool_name === 'Read')!.tool_input as { file_path: string };
+    const inChat = q(r, '#convo .tb .m-steps code')!;
+    expect(inChat.textContent).toBe('…/projA/hello.py');
+    expect(inChat.getAttribute('title')).toBe(whole.file_path);
+    await click(q(r, '#convo .tb'));
+    await click(Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((t) => t.textContent === 'Tools'));
+    expect(q(r, '#d-body .tcard .t')!.getAttribute('title')).toBe(whole.file_path);
+    r.unmount();
+  });
+
   it('says in a few words why a step failed', async () => {
     const rows = events.slice(0, cut).map((e) =>
       e.kind === 'tool.completed' ? { ...e, tool_error: true, tool_output: 'File does not exist. Note: your current working directory is /a/b.' } : e
