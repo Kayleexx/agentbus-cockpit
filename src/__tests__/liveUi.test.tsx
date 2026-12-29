@@ -28,6 +28,9 @@ const text = (r: { container: HTMLElement }, sel: string) => q(r, sel)?.textCont
 // left real, the once-a-second clock of the live lines (useNow) renders again
 // by how fast the machine is, and a slow run may never catch up with it.
 const at = (e: CockpitEvent, plusMs = 0) => vi.setSystemTime(Date.parse(e.time) + plusMs);
+// The chat's list of the running turn's steps: what each did and how it went.
+const steps = (r: { container: HTMLElement }) =>
+  Array.from(r.container.querySelectorAll('#convo .tb .m-steps li')).map((li) => [li.querySelector('.k')?.textContent, li.lastElementChild?.textContent]);
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -72,6 +75,46 @@ describe('live status on screen', () => {
     r.unmount();
   });
 
+  const chatAt = async (rows: CockpitEvent[]) => {
+    vi.useFakeTimers();
+    at(rows[rows.length - 1], 1000);
+    const r = await render(<App dataSource={liveReplay(rows).source} />);
+    await flush();
+    await flush();
+    await flush();
+    return r;
+  };
+
+  it('leaves the one open step to the live line, and lists only the finished ones', async () => {
+    const r = await chatAt(events.slice(0, cut - 1));
+    expect(steps(r)).toEqual([['Read', 'ok']]);
+    r.unmount();
+  });
+
+  it('says in a few words why a step failed', async () => {
+    const rows = events.slice(0, cut).map((e) =>
+      e.kind === 'tool.completed' ? { ...e, tool_error: true, tool_output: 'File does not exist. Note: your current working directory is /a/b.' } : e
+    );
+    const r = await chatAt(rows);
+    expect(steps(r)[0]).toEqual(['Read', 'failed · File does not exist']);
+    r.unmount();
+  });
+
+  it('lists the last five steps of a long turn and counts the earlier ones', async () => {
+    const asked = events.find((e) => e.kind === 'tool.requested' && e.tool_name === 'Read')!;
+    const done = events.find((e) => e.kind === 'tool.completed' && e.tool_id === asked.tool_id)!;
+    const more = [1, 2, 3, 4, 5, 6].flatMap((i) =>
+      [asked, done].map((e) => ({ ...e, id: `${e.id}_${i}`, tool_id: `${e.tool_id}_${i}`, seq: undefined }))
+    );
+    const rows = events.slice(0, cut);
+    rows.splice(rows.indexOf(done) + 1, 0, ...more);
+    const r = await chatAt(rows);
+    // Seven reads, one edit, one run: nine steps.
+    expect(steps(r)).toHaveLength(6);
+    expect(q(r, '#convo .tb .m-steps li')!.textContent).toBe('4 earlier steps');
+    r.unmount();
+  });
+
   it('follows a claude turn from its tools to its reply, in one line that never grows', async () => {
     vi.useFakeTimers();
     at(events[cut - 1], 1500);
@@ -92,6 +135,8 @@ describe('live status on screen', () => {
     // the agent put beside its tools are not shown.
     expect(r.container.querySelectorAll('#convo .tb .m-live')).toHaveLength(1);
     expect(text(r, '#convo .tb .m-live')).toBe('2 tools running · 1s');
+    // Two tools are open, so the list says which.
+    expect(steps(r)).toEqual([['Read', 'ok'], ['Edit', 'running'], ['Run', 'running']]);
     expect(q(r, '#convo .tb .m-agent')).toBeNull();
     expect(q(r, '#convo .tb .tb-state')).toBeNull();
 
@@ -137,6 +182,7 @@ describe('live status on screen', () => {
     // The last reply: it replaces the line.
     await pushUntil((e) => e.kind === 'turn.completed');
     expect(q(r, '#convo .tb .m-live')).toBeNull();
+    expect(q(r, '#convo .tb .m-steps')).toBeNull();
     expect(text(r, '#convo .tb .m-agent')).toContain('hi world');
     expect(text(r, '#d-head .cost-live')).toBe('$0.28+$0.01');
 

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Again, sendFailure } from '../data/unsent';
-import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
-import { harnessName, neverStarted, turnNotes } from '../data/turns';
+import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow, toolGroups } from '../data/liveStatus';
+import { harnessName, neverStarted, turnDetail, turnNotes } from '../data/turns';
 import { CockpitEvent, Level, placeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, SessionPlace, ShellRun, Started, Turn, TurnOrigin } from '../types';
 import { useNow } from '../utils/useNow';
 import { composing } from '../utils/composing';
@@ -659,6 +659,9 @@ export function cannotContinue(turns: Turn[]): string {
 // The props of one turn in the conversation. Each is a plain value or one
 // that keeps its identity while the person types, so TurnBlock renders a
 // turn again only when something about that turn changed.
+// The chat lists this many of a running turn's steps; the Tools tab has all.
+const STEPS_SHOWN = 5;
+
 interface TurnBlockProps {
   turn: Turn;
   // The first turn shown: every other turn has a separator above.
@@ -731,6 +734,15 @@ const TurnBlock = React.memo(function TurnBlock({
   const showLive =
     live && turnAtWork(turn.state) && !(status && !status.running && answer) && !(status?.state === 'finishing' && answer);
   const replyIn = live && turnAtWork(turn.state) && !showLive;
+  // The running turn's steps. The live line already names a single open one,
+  // so an open step is listed only when there are several.
+  const tools = useMemo(
+    () => (liveEvents ? toolGroups(turnDetail(liveEvents), turn.folder).flatMap((g) => g.tools) : []),
+    [liveEvents, turn.folder]
+  );
+  const openTools = tools.filter((t) => !t.result).length;
+  const steps = tools.filter((t) => t.result || openTools > 1);
+  const earlier = steps.length - STEPS_SHOWN;
   // The stream can have the next reply before the single-turn read catches
   // up. Keep the last recorded answer above the live step until that answer
   // is itself shown below. Event text can be shorter than the full reply.
@@ -893,6 +905,27 @@ const TurnBlock = React.memo(function TurnBlock({
             </div>
           </React.Fragment>
         ))}
+
+        {showLive && steps.length > 0 && (
+          <ul className="m-steps" aria-label="Steps">
+            {earlier > 0 && (
+              <li className="dim">
+                {earlier} earlier {earlier === 1 ? 'step' : 'steps'}
+              </li>
+            )}
+            {steps.slice(-STEPS_SHOWN).map((t) => (
+              <li key={t.pair.requested.id}>
+                <span className="k">{t.label}</span>
+                <code title={t.target}>{t.target}</code>
+                <span className={t.result?.failed ? 'bad' : 'dim'} title={t.result?.why}>
+                  {t.result?.text ?? 'running'}
+                  {/* The first sentence: what follows is advice to the agent. */}
+                  {t.result?.why && ` · ${t.result.why.split('. ')[0]}`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
 
         {showLive && (
           <div className="m-live">

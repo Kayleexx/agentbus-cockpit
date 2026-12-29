@@ -7,7 +7,7 @@
 //   codex A:  exec (two exec_command steps), exec (apply_patch + command).
 import { describe, expect, it, beforeEach } from 'vitest';
 import raw from '../../testdata/live-turns-2026-11-07.jsonl?raw';
-import { codexExits, eventsNow, formatElapsed, liveStatus, noteEventTime, resetClock, shortPath, toolGroups, toolResult } from '../data/liveStatus';
+import { codexExits, describeTool, eventsNow, formatElapsed, liveStatus, noteEventTime, resetClock, shortPath, toolGroups, toolResult } from '../data/liveStatus';
 import { turnDetail } from '../data/turns';
 import { CockpitEvent } from '../types';
 
@@ -294,6 +294,18 @@ describe('helpers', () => {
     expect(formatElapsed(59_999)).toBe('59s');
     expect(formatElapsed(65_000)).toBe('1m 5s');
   });
+  it('cuts a long path to its last two parts when the folder is not known', () => {
+    const read = (file_path: string, folder?: string) =>
+      describeTool({ kind: 'tool.requested', tool_name: 'Read', tool_input: { file_path } } as unknown as Parameters<typeof describeTool>[0], folder).target;
+    expect(read('/home/a/work/proj/README.md')).toBe('…/proj/README.md');
+    expect(read('/tmp/notes.txt')).toBe('/tmp/notes.txt');
+    expect(read('src/main.rs')).toBe('src/main.rs');
+    // With the folder known, a file outside it still shows whole.
+    expect(read('/home/a/other/x.md', '/home/a/work/proj')).toBe('/home/a/other/x.md');
+    const search = { kind: 'tool.requested', tool_name: 'Grep', tool_input: { pattern: 'TODO', path: '/home/a/work/proj/src' } };
+    expect(describeTool(search as unknown as Parameters<typeof describeTool>[0]).target).toBe('TODO in …/proj/src');
+  });
+
   it('shortPath keeps a path outside the folder whole', () => {
     expect(shortPath('/private/tmp/x/a.py', '/tmp/x')).toBe('a.py');
     expect(shortPath('/etc/hosts', '/tmp/x')).toBe('/etc/hosts');

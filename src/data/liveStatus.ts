@@ -137,12 +137,21 @@ function input(e: CockpitEvent): Record<string, unknown> {
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
 // The card's label and target from the tool's name and input.
+// A path as a tool's line shows it: from the folder. Without one (AgentBus 0.7.5
+// sends only the folder's reference) a long path keeps its last two parts, so
+// the file's name is in sight. With one, a path outside it stays whole.
+function toolPath(path: string, folder?: string): string {
+  if (folder) return shortPath(path, folder);
+  const parts = path.split('/');
+  return path.startsWith('/') && parts.length > 3 ? `…/${parts.slice(-2).join('/')}` : path;
+}
+
 export function describeTool(req: CockpitEvent, folder?: string): Pick<ToolCard, 'label' | 'target' | 'diff' | 'write' | 'script'> {
   const name = req.tool_name || 'tool';
   const inp = input(req);
   if (FILE_TOOLS[name]) {
     const path = str(inp.file_path) ?? str(inp.notebook_path) ?? '';
-    const out: Pick<ToolCard, 'label' | 'target' | 'diff' | 'write' | 'script'> = { label: FILE_TOOLS[name], target: shortPath(path, folder) };
+    const out: Pick<ToolCard, 'label' | 'target' | 'diff' | 'write' | 'script'> = { label: FILE_TOOLS[name], target: toolPath(path, folder) };
     if (name === 'Edit' && (str(inp.old_string) !== undefined || str(inp.new_string) !== undefined)) {
       out.diff = { del: lines(str(inp.old_string)), add: lines(str(inp.new_string)) };
     } else if (name === 'MultiEdit' && Array.isArray(inp.edits)) {
@@ -162,7 +171,7 @@ export function describeTool(req: CockpitEvent, folder?: string): Pick<ToolCard,
   if (SEARCH_TOOLS.has(name)) {
     const pattern = str(inp.pattern) ?? '';
     const where = str(inp.path);
-    return { label: 'Search', target: where ? `${pattern} in ${shortPath(where, folder)}` : pattern };
+    return { label: 'Search', target: where ? `${pattern} in ${toolPath(where, folder)}` : pattern };
   }
   if (SCRIPT_TOOLS.has(name) && typeof req.tool_input === 'string') {
     return { label: name, target: '', script: req.tool_input };
