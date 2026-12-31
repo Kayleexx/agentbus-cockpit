@@ -91,6 +91,19 @@ describe('live status on screen', () => {
     r.unmount();
   });
 
+  it('shows the first line of a script for a step with no target', async () => {
+    const codex = recorded.filter((e) => e.turn === 't_e70c27064a2477aa');
+    const asked = codex.find((e) => e.kind === 'tool.requested')!;
+    // Cut while the model is asked again, after the script's result.
+    const done = codex.findIndex((e) => e.kind === 'tool.completed');
+    const r = await chatAt(codex.slice(0, done + 1));
+    const step = q(r, '#convo .tb .m-steps code')!;
+    const script = asked.tool_input as string;
+    expect(step.textContent).toBe(script.trim().split('\n')[0]);
+    expect(step.getAttribute('title')).toBe(script);
+    r.unmount();
+  });
+
   it('keeps the whole path on hover when the shown one is cut', async () => {
     vi.useFakeTimers();
     const rows = events.slice(0, cut);
