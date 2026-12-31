@@ -195,13 +195,18 @@ describe('live status on screen', () => {
     const asked = events.find((e) => e.kind === 'tool.requested' && e.tool_name === 'Read')!;
     const done = events.find((e) => e.kind === 'tool.completed' && e.tool_id === asked.tool_id)!;
     const more = [1, 2, 3, 4, 5, 6].flatMap((i) =>
-      [asked, done].map((e) => ({ ...e, id: `${e.id}_${i}`, tool_id: `${e.tool_id}_${i}`, seq: undefined }))
+      // Each copy reads its own file, so the test can tell which steps are shown.
+      [asked, done].map((e) => ({ ...e, id: `${e.id}_${i}`, tool_id: `${e.tool_id}_${i}`, ...(e === asked && { tool_input: { file_path: `f${i}.py` } }) }))
     );
     const rows = events.slice(0, cut);
     rows.splice(rows.indexOf(done) + 1, 0, ...more);
-    const r = await chatAt(rows);
+    // Numbered again, so the copies stay where they were put.
+    const r = await chatAt(rows.map((e, i) => ({ ...e, seq: i + 1 })));
     // Seven reads, one edit, one run: nine steps. The older four fold away.
-    expect(r.container.querySelectorAll('#convo .tb [aria-live="polite"] li')).toHaveLength(5);
+    const shown = Array.from(r.container.querySelectorAll('#convo .tb [aria-live="polite"] code'), (c) => c.textContent);
+    expect(shown).toHaveLength(5);
+    expect(shown.slice(0, 3)).toEqual(['f4.py', 'f5.py', 'f6.py']);
+    expect(steps(r, '#convo .tb [aria-live="polite"]').map(([label]) => label)).toEqual(['Read', 'Read', 'Read', 'Edit', 'Run']);
     expect(q(r, '#convo .tb [aria-live="polite"] .m-fold')).toBeNull();
     expect(text(r, '#convo .tb .m-fold summary')).toBe('4 earlier steps');
     expect(steps(r, '#convo .tb .m-fold')).toHaveLength(4);
