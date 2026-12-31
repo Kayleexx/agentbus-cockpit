@@ -123,6 +123,13 @@ describe('Select', () => {
     expect(act_()).toContain('beta two');
   });
 
+  it('a title that says the label again is not its description', async () => {
+    const pick = (title: string) => <Select name="t" label="Agent" title={title} value="a" options={OPTIONS} onChange={() => {}} />;
+    const said = async (title: string) => selectIn((await render(pick(title))).container, 't')!.getAttribute('aria-description');
+    expect(await said('Agent')).toBeNull();
+    expect(await said('Who works on it')).toBe('Who works on it');
+  });
+
   it('closes on a click outside, and a disabled one does not open', async () => {
     const r = await render(
       <>

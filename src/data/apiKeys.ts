@@ -1,11 +1,9 @@
-// AgentBus's own keys (/api/v0/keys, 0.7.3): the person's API keys, the
-// cockpit's sign-ins and each agent's own key, in one tree by made_by. A key's
+// AgentBus's own keys (/api/v0/keys, 0.7.3): the person's API keys and each
+// agent's own key, in one tree by made_by. A cockpit sign-in is no key: it is a
+// login of one (KeySignIn, 0.7.7), which a browser holds. A key's
 // lines narrow the key above it: a request passes only what the key and every
 // key above it allow. allow absent keeps everything above; allow [] keeps
 // nothing. Lines change with PATCH and the version read.
-//
-// Whether the service has this is read from its OpenAPI description
-// (takesKeyPolicy), never from a version.
 //
 // A key's value is in the reply that makes it and nowhere else. It is handed
 // to the one dialog that shows it: never kept, never logged, and never in an
@@ -41,10 +39,23 @@ export interface ApiKey {
   agent?: string;
   // The agent's turn that asked for it.
   by_turn?: string;
-  // A cockpit sign-in: it holds the key above it in a browser.
-  signin?: boolean;
+  // On GET /api/v0/keys/me alone: the sign-in the call came through. Absent
+  // when the cockpit holds the key itself.
+  signin?: KeySignIn;
   // On the reply to a change: what in its lines matches nothing now.
   warnings?: string[];
+}
+
+// A cockpit sign-in of a key: a browser that holds a token of its own in place
+// of the key's value. It has no lines and owns nothing. Never its token.
+export interface KeySignIn {
+  id: string;
+  // The key it is a sign-in of.
+  key: string;
+  // The browser and the day, such as "cockpit, Chrome, Dec 9".
+  label: string;
+  created?: string;
+  last_used?: string;
 }
 
 // POST /api/v0/keys: a name, and lines if wanted.
@@ -69,12 +80,16 @@ export interface OpenTurn {
 export interface MadeOn {
   id: string;
   event: string;
+  // The automation it starts.
+  automation?: string;
   session: string;
 }
 
 // GET /api/v0/keys/{id}/made: what a revoke ends, and apart from it what goes on.
+// automations are names. signins
+// counts the browsers signed out with it.
 export interface KeyMade {
-  ends: { keys: ApiKey[]; agents: { id: string; name: string; key_id: string }[]; ons: MadeOn[] };
+  ends: { keys: ApiKey[]; agents: { id: string; name: string; key_id: string }[]; automations: string[]; ons: MadeOn[]; signins: number };
   goes_on: { turns: OpenTurn[]; ons: MadeOn[] };
 }
 
@@ -104,8 +119,6 @@ export const isStale = (e: unknown): e is Error & { stale: StaleKey } => !!(e as
 
 // What the API keys view needs from its source.
 export interface ApiKeysApi {
-  // Whether the service's keys hold lines. false: no view.
-  offered: () => Promise<boolean>;
   list: () => Promise<ApiKey[]>;
   // The key this cockpit calls with.
   me: () => Promise<ApiKey>;
@@ -114,22 +127,13 @@ export interface ApiKeysApi {
   update: (id: string, version: number, policy: KeyPolicy) => Promise<ApiKey>;
   made: (id: string) => Promise<KeyMade>;
   revoke: (id: string) => Promise<void>;
+  // A key's sign-ins, and the end of one: for the key itself or one above it.
+  signIns: (id: string) => Promise<KeySignIn[]>;
+  endSignIn: (id: string, signIn: string) => Promise<void>;
   // The last 7 days' cost by the key a turn acted with (an agent's) and by the
-  // key that started the work (the person's). Absent: a service without costs.
+  // key that started the work (the person's).
   costs?: (by: 'acting_key' | 'starting_key', from: string) => Promise<CostRow[]>;
 }
-
-type Described = { paths?: Record<string, Record<string, unknown>> };
-
-// Whether keys hold lines that change: the description has PATCH on a key,
-// what a revoke would end, and the calling key.
-export function takesKeyPolicy(openapi: unknown): boolean {
-  const p = (openapi as Described | undefined)?.paths;
-  return !!(p?.['/api/v0/keys/{id}']?.patch && p['/api/v0/keys/{id}/made']?.get && p['/api/v0/keys/me']?.get);
-}
-
-// Whether the service sums costs (GET /api/v0/costs).
-export const takesCosts = (openapi: unknown) => !!(openapi as Described | undefined)?.paths?.['/api/v0/costs']?.get;
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -139,11 +143,12 @@ export function apiKeysOf(data: unknown): ApiKey[] {
   return rows.filter((k): k is ApiKey => isObject(k) && typeof k.id === 'string' && typeof k.name === 'string');
 }
 
-// The key a key made from a sign-in acts with: the sign-in holds the key above.
-export const actsAs = (k: ApiKey) => (k.signin && k.made_by ? k.made_by : k.id);
+// Whether the key me may end k, and k's sign-ins: k is me, or below it. Any
+// other is refused.
+export const mayEnd = (k: ApiKey, me: string | undefined) => !!me && (k.id === me || (k.inherits ?? []).includes(me));
 
-// Whether revoking k ends this cockpit's sign-in: k is the key it calls with,
-// or one above it.
+// Whether revoking k signs this cockpit out: k is the key it calls with, or one
+// above it.
 export const endsMe = (k: ApiKey, me: ApiKey | null) => !!me && (me.id === k.id || (me.inherits ?? []).includes(k.id));
 
 // The keys as a tree, by made_by: each with the keys made from it. A key whose
@@ -177,23 +182,26 @@ export function writtenPolicy(text: string): { policy: KeyPolicy } | { why: stri
 // A key's lines as the editor shows them: allow absent stays absent.
 export const policyText = (p: KeyPolicy | undefined) => JSON.stringify(p ?? {}, null, 2);
 
-const LEVELS: Record<string, string> = {
+const WORDS: Record<string, string> = {
   read: 'read',
   write: 'write',
   delete: 'delete',
   send: 'send',
   permissions: 'change permissions',
+  registerOn: 'set a schedule or a watch',
 };
 
 // An action's name in words: startTurn is "start turn".
 const actionWords = (a: string) =>
-  Object.prototype.hasOwnProperty.call(LEVELS, a) ? LEVELS[a] : a.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+  Object.prototype.hasOwnProperty.call(WORDS, a) ? WORDS[a] : a.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
 
 function objectWords(on: string): string {
   const at = on.indexOf('::');
   if (at < 0) return on;
   const type = on.slice(0, at).toLowerCase();
   const name = on.slice(at + 2).replace(/^"|"$/g, '');
+  // One that has no name yet.
+  if (!name) return `a new ${type}`;
   if (name === '*' || name === '**') return `every ${type}`;
   return /\*/.test(name) ? `every ${type} matching ${name}` : `${type} ${name}`;
 }
@@ -210,7 +218,8 @@ function ruleWords(r: PolicyRule): string {
     (r.except === undefined || (Array.isArray(r.except) && r.except.every((x) => typeof x === 'string'))) &&
     Object.keys(r).every((k) => k === 'action' || k === 'on' || k === 'except');
   if (!known) return JSON.stringify(r);
-  const on = r.on ? ` on ${objectWords(r.on)}` : '';
+  // What makes a new thing says so itself.
+  const on = r.on && !(r.on.endsWith('::') && /^create|^registerOn$/.test(r.action)) ? ` on ${objectWords(r.on)}` : '';
   const except = r.except?.length ? ` (except ${r.except.map(skipWords).join(', ')})` : '';
   return `${actionWords(r.action)}${on}${except}`;
 }
@@ -243,31 +252,13 @@ export function policyParts(p: KeyPolicy | undefined): { allow: string; forbid?:
   return { allow: (part(p?.allow) ?? 'all its maker may') || 'nothing', forbid: part(p?.forbid) || undefined };
 }
 
-// What a Copy agent's key loses when nobody says its lines (the service's
-// policy.CopyLines). A sent policy replaces them, so a narrowed one holds them
-// too. It goes when Copy goes.
-export const COPY_LINES: readonly PolicyRule[] = [{ action: 'permissions' }, { action: 'applyWorkspace' }];
-
-// p as the service leaves the key of an agent that goes from Direct to Copy (its
-// policy.Losing): each Copy line its forbid lines do not hold yet, added.
-export function withCopyLines(p: KeyPolicy): KeyPolicy {
-  if (p.forbid !== undefined && !Array.isArray(p.forbid)) return p;
-  const held = p.forbid ?? [];
-  // A line holds another of its action, or of its level, on anything, when it
-  // skips nothing the other names.
-  const holdsLine = (r: PolicyRule, action: string, level: string) =>
-    (r.action === action || r.action === level) && !r.on && (Array.isArray(r.except) ? r.except : []).every((x) => action !== level && !x.includes('::') && x !== action);
-  const lost = COPY_LINES.filter((c) => !held.some((r) => holdsLine(r, c.action, c.action === 'applyWorkspace' ? 'write' : c.action)));
-  return lost.length ? { ...p, forbid: [...held, ...lost] } : p;
-}
-
 // The four switches under "May": a level each, and in one line what it is of
 // what an agent asks of AgentBus and of integrations (0.7.4's policy/actions.go).
 export const NARROWS = [
-  { action: 'permissions', label: 'Change permissions', what: 'Agents, keys, secrets, machines and programs, and adding or removing integrations.' },
+  { action: 'permissions', label: 'Change permissions', what: 'Agents, keys, secrets, machines and tools, and adding or removing integrations.' },
   { action: 'send', label: 'Send outside', what: 'Messages and posts through an integration.' },
-  { action: 'delete', label: 'Delete', what: 'Discarding or closing copies, removing triggers, taking back messages, and deletes through an integration.' },
-  { action: 'write', label: 'Write', what: 'Asking other agents, running commands through AgentBus, applying work, and any write through an integration.' },
+  { action: 'delete', label: 'Delete', what: 'Removing triggers, taking back messages, and deletes through an integration.' },
+  { action: 'write', label: 'Write', what: 'Asking other agents, running commands through AgentBus, and any write through an integration.' },
 ] as const;
 
 export type Narrow = (typeof NARROWS)[number]['action'];
@@ -291,7 +282,7 @@ const levelLines = (p: KeyPolicy, action: Narrow) => (p.forbid ?? []).filter((r)
 export const mayDo = (p: KeyPolicy, action: Narrow): boolean => levelLines(p, action).length === 0;
 
 // What a level that is off still allows, in words: what each of its lines
-// skips. The box has its own switch.
+// skips. The box is no part of it: an agent's page says what it has.
 export const offExcept = (p: KeyPolicy, action: Narrow): string => {
   const [first, ...more] = levelLines(p, action).map(skips);
   return (first ?? []).filter((x) => !isBox(x) && more.every((m) => m.includes(x))).map(skipWords).join(', ');
@@ -320,24 +311,6 @@ export function withMay(p: KeyPolicy, action: Narrow, may: boolean, noBox: boole
   return withForbid(p, others);
 }
 
-// p for an agent that starts, or stops, running with no box. A forbid on
-// permissions that does not skip box refuses each such turn. Lines that come out
-// the same are one.
-export function withNoBox(p: KeyPolicy, noBox: boolean): KeyPolicy {
-  if (!Array.isArray(p.forbid)) return p;
-  const forbid = p.forbid.map((r) => {
-    if (!onAnything(r, 'permissions') || skips(r).some(isBox) === noBox) return r;
-    const rest = noBox ? [...skips(r), 'box'] : skips(r).filter((x) => !isBox(x));
-    return rest.length ? { action: r.action, except: rest } : { action: r.action };
-  });
-  return { ...p, forbid: forbid.filter((r, i) => forbid.findIndex((x) => lineText(x) === lineText(r)) === i) };
-}
-
-// The lines the service gives a new agent's key when none are sent: its
-// package's, else for Copy its two.
-export const linesByDefault = (mode: string, ofPackage: KeyPolicy | undefined): KeyPolicy =>
-  ofPackage ?? (mode === 'copy' ? { forbid: [...COPY_LINES] } : {});
-
 const lineText = (r: unknown): string =>
   isObject(r) ? JSON.stringify(Object.keys(r).filter((k) => !(k === 'except' && Array.isArray(r.except) && !r.except.length)).sort().map((k) => [k, r[k]])) : JSON.stringify(r);
 const holds = (lines: PolicyRule[], r: PolicyRule) => lines.some((x) => lineText(x) === lineText(r));
@@ -349,56 +322,38 @@ const sameLines = (a: unknown, b: unknown): boolean =>
 export const samePolicy = (a: KeyPolicy, b: KeyPolicy) => sameLines(a.allow, b.allow) && sameLines(a.forbid ?? [], b.forbid ?? []);
 
 // What a person did to a key's lines in a form, not saved yet, and never the
-// lines that came of it: the switches they set, each with whether it may; or the
-// text they typed, with the lines it was typed over.
-export type SetLines = { may: Partial<Record<Narrow, boolean>> } | { text: string; over: KeyPolicy };
-export const NOTHING_SET: SetLines = { may: {} };
-export const anySet = (s: SetLines) => 'text' in s || Object.keys(s.may).length > 0;
-
-// The box of a form: whether the agent will run with none, and what the person
-// changed of it here. undefined: nothing.
-export interface BoxSet {
-  none: boolean;
-  set?: boolean;
+// lines that came of it: the text they typed, as typed, with the lines it was typed
+// over; and the switches they set since, each with whether it may.
+export interface SetLines {
+  typed?: { text: string; over: KeyPolicy };
+  may: Partial<Record<Narrow, boolean>>;
 }
+export const NOTHING_SET: SetLines = { may: {} };
+export const anySet = (s: SetLines) => !!s.typed || Object.keys(s.may).length > 0;
 
 export type FormLines = {
   // The lines as text, as typed or as they are now.
   text: string;
-  // The lines without what the person set, but for the box.
+  // The lines without what the person set.
   under: KeyPolicy;
   // They typed the lines, and what is under them has changed since.
   moved: boolean;
 } & ({ policy: KeyPolicy } | { why: string });
 
-// The lines of a form now, worked out each time from what the person did. base
-// is what the key holds, or gets by default. A typed text is the whole of them;
-// else they are base, then the box, then the switches set.
-export function linesNow(set: SetLines, base: KeyPolicy, box: BoxSet): FormLines {
-  const under = box.set === undefined ? base : withNoBox(base, box.set);
-  if ('text' in set) return { text: set.text, under, moved: !samePolicy(set.over, base), ...writtenPolicy(set.text) };
+// The lines of a form now, worked out each time from what was there (base) and what
+// the person chose: the typed text, else base; then the switches. With no switch set
+// since it was typed, a text is the same to the letter. noBox is withMay's.
+export function linesNow(set: SetLines, base: KeyPolicy, noBox: boolean): FormLines {
+  const { typed } = set;
+  const moved = !!typed && !samePolicy(typed.over, base);
+  const read = typed ? writtenPolicy(typed.text) : { policy: base };
+  if ('why' in read) return { text: typed!.text, under: base, moved, why: read.why };
+  const from = read.policy;
   const policy = NARROWS.reduce((p, { action }) => {
     const may = set.may[action];
-    return may === undefined ? p : withMay(p, action, may, box.none);
-  }, under);
-  return { text: policyText(policy), under, moved: false, policy };
-}
-
-// set after one more press of a switch: after a text was typed, it edits that.
-export function pressMay(set: SetLines, action: Narrow, may: boolean, noBox: boolean): SetLines {
-  if (!('text' in set)) return { may: { ...set.may, [action]: may } };
-  return editText(set, (p) => withMay(p, action, may, noBox));
-}
-
-// set after a press of the box: only a typed text is edited by it, since the
-// form holds the box itself.
-export const pressBox = (set: SetLines, noBox: boolean): SetLines => ('text' in set ? editText(set, (p) => withNoBox(p, noBox)) : set);
-
-function editText(set: { text: string; over: KeyPolicy }, edit: (p: KeyPolicy) => KeyPolicy): SetLines {
-  const read = writtenPolicy(set.text);
-  if (!('policy' in read)) return set;
-  const next = edit(read.policy);
-  return next === read.policy || samePolicy(next, read.policy) ? set : { ...set, text: policyText(next) };
+    return may === undefined ? p : withMay(p, action, may, noBox);
+  }, from);
+  return { text: typed && samePolicy(policy, from) ? typed.text : policyText(policy), under: base, moved, policy };
 }
 
 // Whether a key's own lines leave it every session to read. A line of a shape
@@ -415,9 +370,8 @@ export function readsEverySession(p: KeyPolicy | undefined): boolean {
 
 // Whether the key a cockpit calls with lists every session: neither it nor a
 // key above it hides one. What cannot be read is a no.
-export async function listsEverySession(api: Pick<ApiKeysApi, 'offered' | 'me' | 'list'>): Promise<boolean> {
+export async function listsEverySession(api: Pick<ApiKeysApi, 'me' | 'list'>): Promise<boolean> {
   try {
-    if (!(await api.offered())) return true;
     const me = await api.me();
     const above = me.inherits?.length ? await api.list() : [];
     return [me, ...(me.inherits ?? []).map((id) => above.find((k) => k.id === id))].every((k) => readsEverySession(k?.policy));

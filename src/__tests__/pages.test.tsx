@@ -11,7 +11,7 @@ import { ApiTurn } from '../data/jobs';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { versionLabel } from '../utils/format';
 import { RunnerInfo, SavedAgent } from '../types';
-import { ev, factsOf, flush, jsonl, MachinesView, render, folderNames, openFolders } from './helpers';
+import { ev, factsOf, flush, jsonl, MachinesView, render, folderNames, openFolders, unmountAll } from './helpers';
 
 // The rows below are timed from now, and read as "3 min ago": the date stands
 // still from here on, so they read the same however slow the run.
@@ -30,7 +30,7 @@ const runners: RunnerInfo[] = [
       { name: 'codex', found: false },
     ],
   },
-  { id: 'run_b', name: 'mac', role: 'connector', online: true, last_seen: new Date().toISOString(), labels: [], harnesses: [] },
+  { id: 'run_b', name: 'mac', role: 'runner', online: true, last_seen: new Date().toISOString(), labels: [], harnesses: [] },
   { id: 'run_c', name: 'box', role: 'runner', online: false, last_seen: new Date(Date.now() - 3 * 60_000).toISOString(), labels: [], harnesses: [] },
 ];
 
@@ -47,6 +47,7 @@ async function click(el: Element | null | undefined): Promise<void> {
 }
 
 afterEach(() => {
+  unmountAll();
   document.body.innerHTML = '';
   window.history.replaceState(null, '', '/');
   vi.restoreAllMocks();
@@ -78,7 +79,6 @@ describe('the machines on the Machines tab', () => {
     expect(rows[0].textContent).not.toContain('online');
     expect(rows[0].textContent).toContain('Claude Code');
     expect(rows[0].textContent).not.toContain('Codex');
-    expect(rows[1].textContent).toContain('connector');
     expect(rows[2].querySelector('[data-state="offline"]')!.getAttribute('aria-label')).toBe('Offline, last seen 3 min ago');
     r.unmount();
   });
@@ -194,7 +194,8 @@ describe('the picked machine', () => {
     labels: ['gpu'],
     enrolled: '2026-11-11T09:00:03Z',
     inventory: { cpus: 10 },
-    copies: { overlay: false, overlay_why: 'no overlay support on this filesystem' },
+    // The service still reports it.
+    ...({ copies: { overlay: false, overlay_why: 'no overlay support on this filesystem' } } as object),
     harnesses: [
       { name: 'claude', found: true, version: '2.1.319', login: 'yes', since: new Date(Date.now() - 5 * 60_000).toISOString() },
       { name: 'codex', found: true, version: '0.164.0', login: 'unknown', reason: 'stale' },
@@ -218,39 +219,36 @@ describe('the picked machine', () => {
     expect(cli('codex')).toContain('unknown · stale');
     expect(side().querySelector('.rn-harnesses tr.off')!.textContent).toContain('Antigravity');
     expect(side().querySelector('.rn-harnesses tr.off')!.textContent).toContain('not installed');
-    // The copy method, read only.
-    expect(factsOf(side()).get('Overlay copies')!.textContent).toBe('no · no overlay support on this filesystem');
+    // No copy of a folder is made any more, so nothing says how.
+    expect(t).not.toMatch(/overlay|copied/i);
     expect(t).toContain('darwin arm64');
     expect(t).toContain('gpu');
-    // A connector has no CLIs; an offline machine says when it was last seen.
+    // One that reported no CLIs shows none; an offline one says when it was last seen.
     await click(r.container.querySelector('[data-runner="run_b"] .row-name'));
-    expect(side().querySelector('.colhead')!.textContent).toBe('macconnector');
+    expect(side().querySelector('.colhead')!.textContent).toBe('macmachine');
     expect(side().querySelector('.rn-harnesses')).toBeNull();
-    expect(side().textContent).toContain('takes no work.');
     await click(r.container.querySelector('[data-runner="run_c"]'));
     expect(side().textContent).toContain('offline');
     expect(side().textContent).toContain('last seen 3 min ago');
     expect(side().textContent).toContain('not reported yet');
   });
 
-  it('shows each folder on the machine with its copy method and why its report is stale', async () => {
+  it('shows each folder on the machine and when it was last used, and not how it would be copied', async () => {
     const folders = [
       { ref: 'fld_0000000000000001', name: 'app', machine: 'con_8a7b6c5d4e3f2a10', method: 'clone', fallback: 'copy', reason: 'stale', used: new Date(Date.now() - 5 * 60_000).toISOString(), missing: false },
       { ref: 'fld_0000000000000002', name: 'web', machine: 'con_8a7b6c5d4e3f2a10', missing: false },
       { ref: 'fld_0000000000000003', name: 'elsewhere', machine: 'con_0000000000000009', method: 'overlay', missing: false },
       { ref: 'fld_0000000000000004', name: 'gone', machine: 'con_8a7b6c5d4e3f2a10', method: 'clone', fallback: 'copy', used: new Date(Date.now() - 5 * 60_000).toISOString(), missing: true },
     ];
-    const r = await render(<MachinesView runners={[{ ...full, machine: 'con_8a7b6c5d4e3f2a10' }]} error={null} folders={folders} />);
-    expect([...r.container.querySelectorAll('.rn-folders thead th')].map((x) => x.textContent)).toEqual(['Folder', 'Method', 'Last used']);
+    const r = await render(<MachinesView runners={[{ ...full, id: 'con_8a7b6c5d4e3f2a10' }]} error={null} folders={folders} />);
+    expect([...r.container.querySelectorAll('.rn-folders thead th')].map((x) => x.textContent)).toEqual(['Folder', 'Last used']);
     const rows = [...r.container.querySelectorAll('.rn-folders tbody tr')];
     expect(rows.map((x) => x.getAttribute('data-folder'))).toEqual(['fld_0000000000000001', 'fld_0000000000000002', 'fld_0000000000000004']);
-    expect(rows[0].textContent).toContain('clone · else copy · stale');
+    expect(rows[0].textContent).not.toMatch(/clone|copy|stale/);
     expect(rows[0].textContent).toContain('5 min ago');
-    expect(rows[1].textContent).toContain('not reported');
     expect(rows[1].querySelector('td.t')!.textContent).toBe('—');
-    // A missing folder says so in place of how it is copied, and no remove control.
-    expect(rows[2].children[1].textContent).toBe('folder missing');
-    expect(rows[2].textContent).not.toContain('clone');
+    // A missing folder says so, with no remove control.
+    expect(rows[2].children[0].textContent).toBe('gone · folder missing');
     expect(rows[2].querySelector('button')).toBeNull();
   });
 
@@ -279,8 +277,15 @@ describe('the picked machine', () => {
     expect(r.container.querySelector('.pg-side')!.textContent).toContain('This machine runs an older AgentBus. It takes no work until it is updated there.');
   });
 
+  it('says a machine is finishing, with how many turns are left, and no count at 0', async () => {
+    const at = (turns: number) => ({ ...full, id: `m${turns}`, finishing: { turns } });
+    const r = await render(<MachinesView runners={[at(2), at(1), at(0), { ...full, id: 'on' }]} error={null} />);
+    const line = (id: string) => r.container.querySelector(`.rn-machines [data-runner="${id}"] .row-line`)?.textContent;
+    expect(['m2', 'm1', 'm0', 'on'].map(line)).toEqual(['finishing · 2 turns left', 'finishing · 1 turn left', 'finishing', undefined]);
+  });
+
   it('shows the machine a session names, with no boilerplate about what a runner is', async () => {
-    const r = await render(<MachinesView runners={[{ ...full, machine: 'con_8a7b6c5d4e3f2a10' }]} error={null} />);
+    const r = await render(<MachinesView runners={[{ ...full, id: 'con_8a7b6c5d4e3f2a10' }]} error={null} />);
     const machine = factsOf(r.container.querySelector('.pg-side')!).get('Machine')!;
     expect(machine.textContent).toBe('con_8a7b6c5d4e3f2a10');
     expect(r.container.textContent).not.toContain('One runner per machine.');
@@ -316,7 +321,7 @@ describe('the picked machine', () => {
     expect(r.container.textContent).not.toContain('MUST NOT RENDER');
     r.unmount();
     const none = await render(<MachinesView runners={runners} error={null} />);
-    expect(none.container.querySelector('.rn-queue-all')!.textContent).toContain('This service keeps no queue.');
+    expect(none.container.querySelector('.rn-queue-all')!.textContent).toContain('This service keeps no turns.');
     none.unmount();
     const empty = await render(<MachinesView runners={runners} error={null} queue={{ turns: [], error: null }} />);
     expect(empty.container.querySelector('.rn-queue-all')!.textContent).toContain('No turns waiting.');
@@ -417,23 +422,22 @@ describe('the Machines page in the app', () => {
     expect(r.container.querySelectorAll('#page .rn-machines [data-runner]')).toHaveLength(3);
   };
 
-  it('shows Turns at once on each machine row, and the queue at /machines#queue', async () => {
+  it('shows Turns at once on each machine row, and the turns at /machines#turns', async () => {
     window.history.replaceState(null, '', '/machines');
     const r = await render(<App dataSource={source()} />);
     await flush();
     await flush();
     onMachinesPage(r);
-    // Each machine that runs turns has its box on its own row; a connector has none.
+    // Each machine has its box on its own row.
     expect(r.container.querySelector('[data-runner="run_a"] input[aria-label="Turns at once on mac"]')).not.toBeNull();
     expect(r.container.querySelector('[data-runner="run_c"] input[aria-label="Turns at once on box"]')).not.toBeNull();
-    expect(r.container.querySelector('[data-runner="run_b"] input')).toBeNull();
     // No machine is picked until a click on one; then it is beside the list.
     expect(r.container.querySelector('.pg-side')).toBeNull();
     await click(r.container.querySelector('[data-runner="run_a"]'));
     expect(r.container.querySelector('.pg-side .rn-detail')).not.toBeNull();
-    // Queue is the other view, at its own address.
-    await click(r.container.querySelector('.pg-list [data-part="queue"]'));
-    expect(window.location.pathname + window.location.hash).toBe('/machines#queue');
+    // Turns is the other view, at its own address.
+    await click(r.container.querySelector('.pg-list [data-part="turns"]'));
+    expect(window.location.pathname + window.location.hash).toBe('/machines#turns');
     expect(r.container.querySelector('.pg-main .rn-queue-all')).not.toBeNull();
     expect(r.container.querySelector('.pg-side')).toBeNull();
   });

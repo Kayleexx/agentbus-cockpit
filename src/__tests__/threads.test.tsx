@@ -28,7 +28,7 @@ function turn(fields: Partial<Turn> = {}): Turn {
     prompt: 'fix the test',
     agent: 'claude',
     agentId: 'ag_builder',
-    state: 'finished',
+    state: 'completed',
     usage: null,
     costUsd: null,
     costComplete: true,
@@ -41,6 +41,7 @@ function session(turns: Turn[], fields: Partial<SessionDetail> = {}): SessionDet
     id: 'p',
     title: 'p',
     agent: 'claude',
+    agent_id: 'ag_builder',
     first_agent_id: 'ag_builder',
     turns: turns.length,
     turnsList: turns,
@@ -87,7 +88,7 @@ describe('1. a session has one agent', () => {
     const onSend = vi.fn(async () => ({ session: 'p', turn: 't_1', state: 'submitted' as const }));
     const r = await render(
       <ConvoColumn
-        session={session([], { first_agent_id: undefined })}
+        session={session([], { agent_id: undefined, first_agent_id: undefined })}
         resumable
         selectedTurn={null}
         onSelectTurn={() => {}}
@@ -121,7 +122,7 @@ describe('3. a delivered answer is a reply card', () => {
 
   it('reads the origin’s reply_to', () => {
     expect(turnOrigin({ kind: 'result', session: 'c', turn: 't_c1', agent: 'ag_reviewer', reply_to: 'm_0123456789abcdef' })?.replyTo).toBe('m_0123456789abcdef');
-    expect(deliveredResult(prompt)).toEqual({ state: 'finished', reply: 'No findings. **Ship it.**' });
+    expect(deliveredResult(prompt)).toEqual({ state: 'finished', turn: 't_c1', session: 'c', reply: 'No findings. **Ship it.**' });
   });
 
   it('shows from which agent, the ask, the asked turn’s state, the result and a link to the child thread, never as the person', async () => {
@@ -140,8 +141,8 @@ describe('3. a delivered answer is a reply card', () => {
     const card = r.container.querySelector('.tb .reply-card')!;
     expect(card).not.toBeNull();
     expect(card.querySelector('.reply-h .t')!.textContent).toBe('from Reviewer · answers review the export button');
-    // The result says "finished": an older service's word, read as A2A's.
-    expect(card.querySelector('.reply-h .d')!.textContent).toBe('completed');
+    // An old result's own word, as it is.
+    expect(card.querySelector('.reply-h .d')!.textContent).toBe('finished');
     expect(card.querySelector('.md-reply')!.textContent).toBe('No findings. Ship it.');
     // Never the person's bubble, and none of AgentBus's prose.
     expect(r.container.querySelectorAll('.bubble.delivered').length).toBe(0);

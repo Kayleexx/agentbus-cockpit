@@ -13,6 +13,9 @@ export interface DeliveredResult {
   // The work turn's state as the result names it ("finished", "failed
   // (refused)").
   state?: string;
+  // The work's turn, and the session it ran in.
+  turn?: string;
+  session?: string;
   error?: string;
   // The final reply, without its fence.
   reply?: string;
@@ -28,8 +31,13 @@ export function deliveredResult(prompt: string): DeliveredResult {
   const out: DeliveredResult = {};
   const lines = prompt.split('\n');
   for (const line of lines) {
-    const turn = /^Turn: \S+, (.+)$/.exec(line);
-    if (turn && out.state === undefined) out.state = turn[1].trim();
+    const turn = /^Turn: (\S+), (.+)$/.exec(line);
+    if (turn && out.state === undefined) {
+      out.turn = turn[1];
+      out.state = turn[2].trim();
+    }
+    const session = /^Session: (\S+)$/.exec(line);
+    if (session && out.session === undefined) out.session = session[1];
     const err = /^Error: (.+)$/.exec(line);
     if (err && out.error === undefined) out.error = err[1].trim();
     if (line.startsWith('Its final reply:')) break;

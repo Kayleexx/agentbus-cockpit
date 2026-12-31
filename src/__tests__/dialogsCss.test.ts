@@ -45,6 +45,30 @@ describe('both dialogs', () => {
     expect(rules('.agent-new').at(-1)!).toContain('max-height: calc(100dvh - 0.75rem - max(0.75rem, 3vh))');
   });
 
+  it('show what a step will ask on as many lines as it takes, before it is added', () => {
+    const line = rules('.auto-steps .row-line').join(';');
+    expect(line).toMatch(/white-space:\s*normal/);
+    expect(line).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
+  it('fit the window by the one rule of every dialog, with the buttons in view', () => {
+    const all = rules('.new-dialog').join(';');
+    expect(all).toContain('max-height: calc(100dvh - 1.5rem)');
+    expect(all).toMatch(/overflow-y:\s*auto/);
+    expect(rules('.new-dialog > .nd-foot').join(';')).toMatch(/position:\s*sticky/);
+    expect(rules('.new-dialog > .nd-actions').join(';')).toMatch(/position:\s*sticky/);
+    // Its row holds the box's own space below, so it stays put as the box scrolls
+    // whether or not a browser counts the box's padding.
+    expect(rules('.new-dialog > .nd-foot').join(';')).toMatch(/bottom:\s*0;.*padding:\s*0\.5rem 1\.5rem 1\.5rem/);
+    expect(css).toMatch(/\.new-dialog:has\(> \.nd-foot, > \.nd-actions\) \{ padding-bottom: 0; \}/);
+    // A field that takes the focus stops above it, and its own buttons scroll nothing.
+    expect(all).toContain('scroll-padding-bottom: 5rem');
+    expect(rules('.new-dialog > .nd-actions *').join(';')).toContain('scroll-margin-bottom: -5rem');
+    // No dialog says its own, but New agent, which hangs lower.
+    const own = [...css.matchAll(/([^{}\n]*)\{([^}]*max-height:[^}]*100dvh[^}]*)\}/g)].map((m) => m[1].trim());
+    expect(own).toEqual(['.new-dialog', '.agent-new']);
+  });
+
   it('draw "(optional)" plain, not in the label’s bold', () => {
     expect(rules('.new-dialog .field-optional').at(-1)!).toMatch(/font-weight:\s*400/);
   });

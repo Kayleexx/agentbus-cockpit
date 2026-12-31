@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 0.7.4: the lines on a key decide, and nothing waits for a person. What a save
-// did to an agent's key is shown, the box is asked for only on purpose, a
+// did to an agent's key is shown, the box is no choice, a
 // refusal links to its key, an old record that names what is gone still shows,
 // and what was typed is not lost when another page or row opens.
 import { act } from 'react';
@@ -9,8 +9,8 @@ import { App } from '../App';
 import { KeyLinks, Notice, OpenKey } from '../components/Notice';
 import { ApiKey } from '../data/apiKeys';
 import { LiveDataSource } from '../data/LiveDataSource';
-import { modeOf, SavedAgent, SecretStatus } from '../types';
-import { click as press, flushTurns, render, unmountAll } from './helpers';
+import { SavedAgent, SecretStatus } from '../types';
+import { choose, click as press, flushTurns, render, unmountAll } from './helpers';
 
 const BASE = 'http://cockpit.test';
 const ROOT: ApiKey = { id: 'key_00000000000000aa', name: 'first key', policy: {}, version: 1, inherits: [] };
@@ -18,12 +18,11 @@ const CI: ApiKey = { id: 'key_00000000000000bb', name: 'ci', policy: {}, version
 const OWN: ApiKey = { id: 'key_00000000000000dd', name: 'agent a_b', policy: {}, version: 1, made_by: ROOT.id, inherits: [ROOT.id], agent: 'a_b' };
 const BUILDER: SavedAgent = { id: 'a_b', name: 'Builder', harness: 'claude', access: 'subscription', mode: 'direct', key_id: OWN.id };
 const COPY_LINES = { forbid: [{ action: 'permissions' }, { action: 'applyWorkspace' }] };
-const KEYED = {
-  paths: { '/api/v0/keys/me': { get: {} }, '/api/v0/keys/{id}': { patch: {} }, '/api/v0/keys/{id}/made': { get: {} } },
-};
 
 const json = (body: unknown, status = 200) => new Response(status === 204 ? null : JSON.stringify(body), { status });
 type Body = Record<string, unknown>;
+// One that lists no lines.
+const CLAUDE = { kind: 'agent', package: 'claude', title: 'Claude', version: 1, spec: { name: 'claude', harness: 'claude', access: 'subscription', mode: 'direct' } };
 
 // A fake service. on answers a call before the usual answer.
 function service(on: (call: string, body?: Body) => Response | Promise<Response> | undefined = () => undefined) {
@@ -35,8 +34,6 @@ function service(on: (call: string, body?: Body) => Response | Promise<Response>
     const own = await on(call, body);
     if (own) return own;
     switch (call) {
-      case 'GET /openapi.json':
-        return json(KEYED);
       case 'GET /version':
         return json({ version: 'dev' });
       case 'GET /sessions':
@@ -48,13 +45,15 @@ function service(on: (call: string, body?: Body) => Response | Promise<Response>
       case 'GET /secrets':
         return json({ secrets: s.secrets });
       case 'GET /packages':
-        return json({ packages: [] });
+        return json({ packages: [CLAUDE] });
+      case 'GET /packages/agent/claude':
+        return json(CLAUDE);
       case 'GET /keys':
         return json({ keys: [ROOT, CI, OWN] });
       case 'GET /keys/me':
         return json(ROOT);
       case 'POST /agents':
-        return json({ ...body, id: 'a_new', key_id: OWN.id, policy: body?.mode === 'copy' ? COPY_LINES : {} }, 201);
+        return json({ ...body, name: 'x', id: 'a_new', key_id: OWN.id, policy: (body?.from as Body | undefined)?.package === 'worker' ? COPY_LINES : {} }, 201);
       case 'PUT /agents/a_b':
         return json({ ...BUILDER, ...body });
     }
@@ -108,14 +107,15 @@ afterEach(() => {
 
 describe("what a save did to an agent's key", () => {
   it('a new Copy agent is sent with no policy, and the lines its key got are shown, with a link to it', async () => {
-    const s = service();
+    const pkg = { kind: 'agent', package: 'worker', title: 'Worker', version: 1, spec: { name: 'Worker', harness: 'claude', access: 'subscription', mode: 'copy' } };
+    const s = service((call) => (call === 'GET /packages' ? json({ packages: [CLAUDE, pkg] }) : call === 'GET /packages/agent/worker' ? json(pkg) : undefined));
     const c = await open('/agents');
     await click(c.querySelector('.add-agent'));
-    await click(c.querySelector('[data-mode="copy"]'));
+    await choose(c, 'package', 'worker');
+    await flushTurns();
     await submit(c);
     const body = sent(s, 'POST /agents')[0].body!;
-    expect(body.mode).toBe('copy');
-    expect(body).not.toHaveProperty('policy');
+    expect(body).toEqual({ from: { package: 'worker' } });
     expect(c.querySelector('.agent-saved .key-policy')!.textContent).toContain('May not change permissions or apply workspace.');
     await follow(c.querySelector('.agent-saved .key-link'));
     expect(window.location.pathname + window.location.hash).toBe(`/keys#${OWN.id}`);
@@ -131,19 +131,11 @@ describe("what a save did to an agent's key", () => {
     expect(c.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it("an edit of the mode shows the service's warnings", async () => {
-    const words = 'mode: the agent works in a copy now, so its key forbids permissions and applyWorkspace from its next turn';
-    let key = OWN;
-    service((call, body) => {
-      if (call === 'GET /keys') return json({ keys: [ROOT, CI, key] });
-      if (call !== 'PUT /agents/a_b') return undefined;
-      // The service adds Copy's lines as it saves the mode.
-      key = { ...OWN, version: 2, policy: COPY_LINES };
-      return json({ ...BUILDER, ...body, warnings: [words] });
-    });
+  it("an edit shows the service's warnings", async () => {
+    const words = 'box: its key does not allow none, so its turns will end failed';
+    service((call, body) => (call === 'PUT /agents/a_b' ? json({ ...BUILDER, ...body, warnings: [words] }) : undefined));
     const c = await open('/agents');
     await click(c.querySelector('[data-agent="a_b"] .act-edit'));
-    await click(c.querySelector('[data-mode="copy"]'));
     await submit(c);
     expect(c.querySelector('.agent-saved .form-warn')!.textContent).toBe(words);
     await click(c.querySelector('.saved-done'));
@@ -152,44 +144,20 @@ describe("what a save did to an agent's key", () => {
 });
 
 describe('running with no box', () => {
-  const box = (c: HTMLElement) => c.querySelector('[name="box"]')!;
-
-  it('is off for a new agent, which then names no box; turned on, it is asked for', async () => {
-    const s = service();
-    const c = await open('/agents');
-    await click(c.querySelector('.add-agent'));
-    expect(box(c).getAttribute('aria-checked')).toBe('false');
-    await submit(c);
-    await click(c.querySelector('.add-agent'));
-    await click(box(c));
-    await submit(c);
-    expect(sent(s, 'POST /agents').map((x) => x.body!.box)).toEqual([undefined, 'none']);
-    expect(sent(s, 'POST /agents')[0].body).not.toHaveProperty('box');
-  });
-
-  it('is taken back with an empty box, and an edit that leaves it alone sends none to an agent in the box', async () => {
+  it('is no choice: a new agent and an edit name no box, and a saved agent says it has none', async () => {
     const s = service();
     s.agents = [{ ...BUILDER, box: 'none' }];
-    let c = await open('/agents');
-    expect(c.querySelector('[data-agent="a_b"]')!.textContent).toContain('Direct, no box');
-    await click(c.querySelector('[data-agent="a_b"] .act-edit'));
-    expect(box(c).getAttribute('aria-checked')).toBe('true');
-    await click(box(c));
-    await submit(c);
-    unmountAll();
-    s.agents = [BUILDER];
-    c = await open('/agents');
-    await click(c.querySelector('[data-agent="a_b"] .act-edit'));
-    await submit(c);
-    expect(sent(s, 'PUT /agents/a_b').map((x) => x.body!.box)).toEqual(['', undefined]);
-  });
-
-  it('is not offered in a copy, where the box stays', async () => {
-    service();
     const c = await open('/agents');
+    expect(c.querySelector('[data-agent="a_b"]')!.textContent).toContain('Direct, no box');
     await click(c.querySelector('.add-agent'));
-    await click(c.querySelector('[data-mode="copy"]'));
-    expect(box(c)).toBeNull();
+    expect(c.querySelector('[name="box"]')).toBeNull();
+    await submit(c);
+    await click(c.querySelector('[data-agent="a_b"] .act-edit'));
+    expect(c.querySelector('[name="box"]')).toBeNull();
+    await submit(c);
+    const saves = [...sent(s, 'POST /agents'), ...sent(s, 'PUT /agents/a_b')];
+    expect(saves).toHaveLength(2);
+    for (const x of saves) expect(x.body).not.toHaveProperty('box');
   });
 });
 
@@ -229,16 +197,16 @@ describe('a refusal', () => {
 });
 
 describe('an old record that names what is gone', () => {
-  it('shows a Sandbox session as Copy, one held for a person as working, and opens it', async () => {
+  it('opens a Copy session whose turn was held for a person', async () => {
     const at = '2026-12-01T10:00:00Z';
-    const row = { id: 's_old', title: 'old one', agent: 'claude', client: 'claude', mode: 'sandbox', sandbox: true, state: 'waiting-for-approval', started: at, last: at, open: false, turns: 1, usage: { input_tokens: 0, output_tokens: 0 } };
+    const row = { id: 's_old', title: 'old one', agent: 'claude', client: 'claude', mode: 'copy', sandbox: true, state: 'working', started: at, last: at, open: false, turns: 1, usage: { input_tokens: 0, output_tokens: 0 } };
     const events = [
       { id: 'e1', seq: 1, kind: 'turn.started', time: at, session: 's_old', turn: 't_1', text: 'hi', agent: 'claude' },
       { id: 'e2', seq: 2, kind: 'approval.requested', time: at, session: 's_old', turn: 't_1', approval: 'ap_1', commands: ['git push'], rules: ['git push'] },
     ];
     service((call) => {
       if (call === 'GET /sessions') return json({ store: 'st', seq: 2, sessions: [row] });
-      if (call === 'GET /turns') return json({ store: 'st', seq: 2, turns: [{ id: 't_1', session: 's_old', number: 1, agent: 'claude', folder: '/w', state: 'waiting-for-approval', started: at, started_seq: 1 }], next_before: null });
+      if (call === 'GET /turns') return json({ store: 'st', seq: 2, turns: [{ id: 't_1', session: 's_old', number: 1, agent: 'claude', folder: '/w', state: 'working', started: at, started_seq: 1 }], next_before: null });
       if (call === 'GET /sessions/s_old/events') return json({ store: 'st', events, next_after: null });
       return undefined;
     });
@@ -247,7 +215,6 @@ describe('an old record that names what is gone', () => {
     expect(c.querySelector('[data-session="s_old"] .s-icons .live')!.getAttribute('title')).toBe('working');
     expect(c.querySelector('.c-where')!.textContent).toBe('Copy');
     expect(c.textContent).not.toMatch(/waiting for approval|Sandbox/);
-    expect(modeOf({ mode: 'sandbox' })).toBe('copy');
   });
 });
 
@@ -292,6 +259,24 @@ describe('nothing typed is lost', () => {
     await click(c.querySelector('.dlg-cancel'));
     await click(c.querySelector('[data-agent="a_b"] .act-edit'));
     expect(name().value).toBe('Builder');
+  });
+
+  it("a new agent's file, its inputs and its edits stay while another page is open over the form", async () => {
+    const mine = { ...CLAUDE, package: 'mine', inputs: { properties: { tone: { type: 'string' } } }, spec: { ...CLAUDE.spec, name: 'mine', description: '$inputs.tone' } };
+    const s = service((call) => (call === 'POST /packages/check' ? json({ valid: true, package: mine }) : undefined));
+    const c = await open('/agents');
+    const field = (name: string) => c.querySelector(`.agent-form [name="${name}"]`) as HTMLInputElement;
+    await click(c.querySelector('.add-agent'));
+    await choose(c, 'package', 'file:');
+    await type(field('file'), '{"package": "mine"}');
+    await submit(c);
+    await type(field('input-tone'), 'calm');
+    await type(field('name'), 'Mine two');
+    await back('/models');
+    await back('/agents');
+    expect([field('file').value, field('input-tone').value, field('name').value]).toEqual(['{"package": "mine"}', 'calm', 'Mine two']);
+    await submit(c);
+    expect(sent(s, 'POST /agents').map((x) => x.body)).toEqual([{ file: '{"package": "mine"}', with: { tone: 'calm' }, name: 'Mine two' }]);
   });
 
   const openForm = async (c: HTMLElement) => {
@@ -361,21 +346,10 @@ describe('nothing typed is lost', () => {
 });
 
 describe('an agent added from a package', () => {
-  const PACKS = {
-    paths: { ...KEYED.paths, '/api/v0/integrations': { get: {}, post: {} }, '/api/v0/integrations/{id}': { get: {}, delete: {} } },
-    components: {
-      schemas: {
-        IntegrationView: { properties: { name: {}, ready: {}, why: {} } },
-        IntegrationRequest: { properties: { from: {} } },
-        PackageFacts: { properties: { package: {}, needs: {} } },
-      },
-    },
-  };
   const PACKED = { kind: 'agent', package: 'builder', title: 'Builder', summary: 'Builds.', version: 1, source: 'builtin', needs: {} };
 
   it('shows the lines its key got on the Packages page, where the add leaves you', async () => {
     service((call) => {
-      if (call === 'GET /openapi.json') return json(PACKS);
       if (call === 'GET /packages') return json({ packages: [PACKED] });
       if (call === 'GET /integrations') return json({ integrations: [] });
       if (call === 'POST /agents') return json({ ...BUILDER, id: 'a_new', mode: 'copy', policy: COPY_LINES }, 201);
@@ -391,7 +365,6 @@ describe('an agent added from a package', () => {
   it('shows the lines its key got though its page was left before the answer, and moves nobody', async () => {
     let answer: (r: Response) => void = () => undefined;
     service((call) => {
-      if (call === 'GET /openapi.json') return json(PACKS);
       if (call === 'GET /packages') return json({ packages: [PACKED] });
       if (call === 'GET /integrations') return json({ integrations: [] });
       if (call === 'POST /agents') return new Promise<Response>((r) => (answer = r));

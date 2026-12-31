@@ -249,7 +249,7 @@ export const Select: React.FC<{
         name={name}
         value={value}
         aria-label={label}
-        aria-description={help}
+        aria-description={help ?? (title === label ? undefined : title)}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={open ? menuId : undefined}
@@ -344,7 +344,6 @@ export const Combo: React.FC<{
   describedBy?: string;
   // The field's help (FieldLabel), for a screen reader.
   help?: string;
-  inputRef?: (el: HTMLInputElement | null) => void;
 }> = ({
   name,
   label,
@@ -364,7 +363,6 @@ export const Combo: React.FC<{
   invalid,
   describedBy,
   help,
-  inputRef,
 }) => {
   const [open, setOpen] = useState(false);
   // The row moved to, by its value: the list can change while it is open.
@@ -426,7 +424,6 @@ export const Combo: React.FC<{
       <input
         ref={(el) => {
           input.current = el;
-          inputRef?.(el);
         }}
         name={name}
         type="text"
@@ -566,10 +563,12 @@ export const Seg: React.FC<{
   onChange: (v: string) => void;
   // The attribute each option carries its value in, for tests and styles.
   dataKey?: string;
-  // The field's help (FieldLabel), for a screen reader.
+  // The field's help, for a screen reader.
   help?: string;
-}> = ({ label, value, options, onChange, dataKey, help }) => (
-  <span className="nd-seg" role="radiogroup" aria-label={label} aria-description={help}>
+  // What the choice is, on hover over an option with no title of its own.
+  title?: string;
+}> = ({ label, value, options, onChange, dataKey, help, title }) => (
+  <span className="nd-seg" role="radiogroup" aria-label={label} aria-description={help ?? title} title={title}>
     {options.map((o) => (
       <button
         type="button"
@@ -604,12 +603,10 @@ export type ButtonKind = 'primary' | 'secondary' | 'quiet' | 'link';
 export const buttonClass = (kind: ButtonKind, small?: boolean, className?: string) =>
   `${kind === 'link' ? 'link-btn' : `btn btn-${kind}${small ? ' btn-sm' : ''}`}${className ? ` ${className}` : ''}`;
 
-// accent marks the one orange action of a screen (Apply): a primary button in
-// the accent colour. Orange is for the moment, so at most one per screen.
 export const Button: React.FC<
-  React.ButtonHTMLAttributes<HTMLButtonElement> & { kind: ButtonKind; small?: boolean; accent?: boolean }
-> = ({ kind, small, accent, className, type = 'button', ...rest }) => (
-  <button type={type} className={buttonClass(kind, small, accent ? `btn-accent${className ? ` ${className}` : ''}` : className)} {...rest} />
+  React.ButtonHTMLAttributes<HTMLButtonElement> & { kind: ButtonKind; small?: boolean }
+> = ({ kind, small, className, type = 'button', ...rest }) => (
+  <button type={type} className={buttonClass(kind, small, className)} {...rest} />
 );
 
 // FoldButton folds a side column to a thin strip and back. The icon points the
@@ -653,7 +650,6 @@ export const SaveReset: React.FC<{
   small?: boolean;
   hideCleanSave?: boolean;
   saveClassName?: string;
-  resetClassName?: string;
 }> = ({
   dirty,
   saving = false,
@@ -663,7 +659,6 @@ export const SaveReset: React.FC<{
   small,
   hideCleanSave = false,
   saveClassName,
-  resetClassName,
 }) => {
   if (!dirty && hideCleanSave) return null;
   return (
@@ -672,7 +667,7 @@ export const SaveReset: React.FC<{
         <Button
           kind="secondary"
           small={small}
-          className={`pg-reset${resetClassName ? ` ${resetClassName}` : ''}`}
+          className="pg-reset"
           disabled={saving}
           onClick={onReset}
         >
@@ -706,8 +701,8 @@ export const KindPill: React.FC<{ kind: 'agent' | 'command'; title?: string }> =
 // FieldLabel is a form field's name, in both dialogs. A field the form
 // accepts empty says "(optional)" after its name, muted: drawn here only, so
 // every optional field is marked one way. A required one carries no mark. help is
-// what the field is for, on hover over the label; its control gets the same text,
-// for a screen reader.
+// what the field is for, on hover over the label, only where its control and its
+// placeholder do not say it (PRINCIPLES, help in every dialog).
 export const FieldLabel: React.FC<{ name: string; optional?: boolean; id?: string; help?: string }> = ({ name, optional, id, help }) => (
   <span id={id} title={help}>
     {name}

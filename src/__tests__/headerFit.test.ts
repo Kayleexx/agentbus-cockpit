@@ -43,11 +43,11 @@ describe('the conversation header', () => {
     expect(last('#c-head .c-where', 'text-overflow')).toBe('ellipsis');
   });
 
-  it('lets the title, the askers and an error shrink too, so nothing is pushed past the column', () => {
+  it('lets the title and the askers shrink too, so nothing is pushed past the column', () => {
     expect(last('#c-head .colhead-title', 'min-width')).toMatch(/rem$/);
     expect(last('#c-head .c-crumb', 'min-width')).toMatch(/rem$/);
-    expect(last('#c-head .c-act-error', 'min-width')).toBe('0');
-    expect(last('#c-head .c-act-error', 'max-width')).toMatch(/rem$/);
+    // What Export or Archive was refused with takes no room of the header.
+    expect(last('.c-act-note', 'position')).toBe('absolute');
   });
 });
 

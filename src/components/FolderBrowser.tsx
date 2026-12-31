@@ -155,7 +155,7 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
       {error && <Notice kind="error">{error}</Notice>}
       {error && (
         <div className="nd-recent">
-          <button type="button" ref={homeRef} className="pick fd-home" onClick={() => go(undefined)}>
+          <button type="button" ref={homeRef} className="pick fd-home" title="Your home folder on this machine" onClick={() => go(undefined)}>
             <FolderIcon />
             <span className="fd-name">~</span>
           </button>

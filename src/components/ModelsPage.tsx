@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { MODEL_KEYS, modelKeyLabel as labelOf, modelSecret } from '../data/modelKeys';
 import { SavedAgent, SecretStatus } from '../types';
 import { formatWhen } from '../utils/format';
-import { harnessName } from '../words';
+import { harnessName, KEPT } from '../words';
 import type { FootProps } from './ColumnFoot';
 import { Button, FieldLabel, NewButton, Select } from './Controls';
 import { ConfirmDialog, Dialog, DialogActions } from './Dialog';
@@ -172,14 +172,15 @@ const NewModelKey: React.FC<{
     <Dialog title="New model key" onClose={onClose} busy={busy} onSubmit={submit} className="agent-form model-new">
       <div className="nd-field">
         <FieldLabel name="Vendor" />
-        <Select name="vendor" label="Vendor" value={vendor} disabled={busy} onChange={setVendor} options={vendors.map((v) => ({ value: v, label: labelOf(v) }))} />
+        <Select name="vendor" label="Vendor" title="Whose models the key pays for." value={vendor} disabled={busy} onChange={setVendor} options={vendors.map((v) => ({ value: v, label: labelOf(v) }))} />
       </div>
       <label>
-        <FieldLabel name="Key" />
+        <FieldLabel name="Key" help={KEPT} />
         <input
           type="password"
           name={modelSecret(vendor).replace('/', '-')}
           aria-label={labelOf(vendor)}
+          aria-description={KEPT}
           placeholder={MODEL_KEYS[vendor]?.placeholder}
           value={value}
           onChange={(e) => setValue(e.target.value)}

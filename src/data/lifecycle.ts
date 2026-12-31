@@ -1,7 +1,5 @@
-// What an archive does (0.7.2). On such a service it removes the session's own
-// home and its workspace's copy from every machine, and each machine records
-// what it removed in a files.removed. On an older one it only hides the
-// session. The service's OpenAPI description says which it is.
+// What an archive does. It removes the session's own files from every machine,
+// and each machine records what it removed in a files.removed.
 //
 // Every API name this uses is here, so a rename is one edit.
 import { useEffect, useState } from 'react';
@@ -41,14 +39,6 @@ export function withSaid<T extends { id: string; archived?: boolean }>(rows: T[]
     const last = said.filter((s) => s.sessions.includes(row.id)).at(-1);
     return last && last.archived !== !!row.archived ? { ...row, archived: last.archived || undefined } : row;
   });
-}
-
-// Whether an archive removes files: the description lists files.removed among
-// the kinds of event the service writes.
-export function archiveRemoves(openapi: unknown): boolean {
-  const kind = (openapi as { components?: { schemas?: { EventFields?: { properties?: { kind?: { anyOf?: { enum?: unknown }[] } } } } } })
-    ?.components?.schemas?.EventFields?.properties?.kind;
-  return (Array.isArray(kind?.anyOf) ? kind.anyOf : []).some((k) => Array.isArray(k?.enum) && k.enum.includes(REMOVED));
 }
 
 // What one machine did for an archive (files.removed, its removed field).
@@ -147,20 +137,26 @@ export interface ArchiveRead {
 
 // Reads the archive of session (null: none to read) and reads it again each
 // time rev moves: a machine says what it removed when it has done it.
-export function useArchive(source: DataSource, session: string | null, rev: string): ArchiveRead {
-  const [read, setRead] = useState<{ session: string; got: ArchiveRead } | null>(null);
+// Answers for that session, and for the one still on screen (other) while
+// session opens; no read is held for any other.
+export function useArchive(source: DataSource, session: string | null, other: string | null, rev: string): (session: string | null) => ArchiveRead {
+  const [reads, setReads] = useState<ReadonlyMap<string, ArchiveRead>>(new Map());
   useEffect(() => {
-    if (session === null) setRead(null);
+    const goes = (id: string) => id !== session && id !== other;
+    setReads((m) => ([...m.keys()].some(goes) ? new Map([...m].filter(([id]) => !goes(id))) : m));
+  }, [session, other]);
+  useEffect(() => {
     if (session === null || !source.getArchiveEvents) return;
     let live = true;
+    const say = (got: ArchiveRead) => live && setReads((m) => new Map(m).set(session, got));
     source.getArchiveEvents(session).then(
-      (events) => live && setRead({ session, got: { facts: archiveFacts(events) } }),
-      (err) => live && setRead({ session, got: { error: (err as Error).message } })
+      (events) => say({ facts: archiveFacts(events) }),
+      (err) => say({ error: (err as Error).message })
     );
     return () => {
       live = false;
     };
   }, [source, session, rev]);
-  return session !== null && read?.session === session ? read.got : NOT_READ;
+  return (id) => (id !== null && reads.get(id)) || NOT_READ;
 }
 const NOT_READ: ArchiveRead = {};

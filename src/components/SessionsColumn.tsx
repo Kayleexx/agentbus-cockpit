@@ -14,7 +14,7 @@ import { doingLook, endedState, TreeNode } from '../data/tree';
 import { TitleEdit } from './TitleEdit';
 
 interface SessionsColumnProps {
-  // Only the sessions the person started (data/tree.ts startedByPerson).
+  // Only the sessions you started (data/tree.ts startedByYou).
   sessions: SessionSummary[];
   selectedSessionId: string | null;
   onSelectSession: (sessionId: string) => void;

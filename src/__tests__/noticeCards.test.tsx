@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { ConvoColumn, QueuedRow } from '../components/ConvoColumn';
 import { SessionPanel } from '../components/SessionPanel';
 import { createEmptyUsage, turnDetail } from '../data/turns';
+import { addNotes, SessionNotes } from '../data/steer';
 import { SavedAgent, SessionDetail, Turn } from '../types';
 import { ev, render } from './helpers';
 
@@ -14,8 +15,8 @@ const turn = (fields: Partial<Turn>): Turn =>
   ({ id: 'T1', turnNumber: 1, sessionId: 's', startedAt: '2026-12-08T10:00:00Z', prompt: 'go', state: 'completed', agent: 'claude', usage: createEmptyUsage(), ...fields }) as Turn;
 const session = (turns: Turn[]) => ({ id: 's', title: 's', agent: 'claude', turns: turns.length, turnsList: turns, usage: createEmptyUsage() }) as unknown as SessionDetail;
 
-async function show(t: Partial<Turn>, queued?: QueuedRow[]) {
-  const r = await render(<ConvoColumn session={session([turn(t)])} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} queuedTurns={queued} />);
+async function show(t: Partial<Turn>, queued?: QueuedRow[], notes?: SessionNotes) {
+  const r = await render(<ConvoColumn session={session([turn(t)])} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} queuedTurns={queued} notes={notes} />);
   return r.container;
 }
 const said = (c: Element) => [c.querySelector('.m-origin')?.textContent, c.querySelector('.bubble')?.textContent];
@@ -111,7 +112,7 @@ describe('a queued turn AgentBus sent, before its text is read', () => {
 describe('what a turn was given while it worked', () => {
   const given = async (added: Record<string, unknown>[]) => {
     const events = [ev({ session: 's', kind: 'turn.started', turn: 'T1', text: 'go', agent: 'claude' }), ev({ session: 's', kind: 'context.added', turn: 'T1', added: added.map((a) => ({ kind: 'note', bytes: 1, ...a })) } as never)];
-    return [...(await show({ detail: turnDetail(events) })).querySelectorAll('.m-steer')];
+    return [...(await show({ detail: turnDetail(events) }, undefined, addNotes({}, events))).querySelectorAll('.m-steer')];
   };
   const message = (from: string, by: string, text: string) => `[AgentBus notice: note, from ${from}]\n\nA message from ${by}, sent to this session while you work (message m_1). It is next.\n\n${text}`;
   const old = (by: string, text: string) => `[AgentBus] A note with a message from ${by}, sent to this session while you work (message m_1). It is next.\n\n${text}`;

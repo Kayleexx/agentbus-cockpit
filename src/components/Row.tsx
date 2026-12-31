@@ -1,5 +1,5 @@
 import React, { createContext, useContext } from 'react';
-import { InfoIcon, PencilIcon, TrashIcon } from './Icons';
+import { InfoIcon, PencilIcon, RunIcon, SignOutIcon, StopIcon, TrashIcon } from './Icons';
 
 // The one list and the one row, for every kind: what it is, its name, one
 // status mark after the name (Icons.tsx Status, only when there is something
@@ -138,8 +138,12 @@ export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], a
 // detail opens with a click on the row.
 const ACTIONS = {
   info: { word: 'About', Icon: InfoIcon },
+  run: { word: 'Run', Icon: RunIcon },
+  stop: { word: 'Stop', Icon: StopIcon },
   edit: { word: 'Edit', Icon: PencilIcon },
   remove: { word: 'Remove', Icon: TrashIcon },
+  // Of a key's sign-in: a browser.
+  signout: { word: 'Sign out', Icon: SignOutIcon },
 } as const;
 
 export const RowAction: React.FC<{

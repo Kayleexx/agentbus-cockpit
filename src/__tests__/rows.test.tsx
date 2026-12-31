@@ -155,7 +155,7 @@ describe('the panels', () => {
   it('a kind the source does not have has no sub-panel, and the menu opens the first one it has', async () => {
     const { container: c } = await render(<AppsPage nav={{ cockpit: go, models: go }} api={appsApi} />);
     await flush();
-    expect(subs(c)).toEqual([['Programs', '/apps', 'true']]);
+    expect(subs(c)).toEqual([['Tools', '/tools', 'true']]);
     expect([...c.querySelectorAll('.side-links a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['Cockpit', '/'],
       ['Keys', '/models'],

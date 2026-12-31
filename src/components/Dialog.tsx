@@ -52,10 +52,11 @@ export const Dialog: React.FC<DialogProps> = ({ title, label, onClose, busy = fa
 
   useEffect(() => {
     stack.push(id);
-    // Focus moves in: to a field marked autoFocus, else the first control.
+    // Focus moves in: to a field marked autoFocus, else the first control, else
+    // (still loading) the box itself.
     const el = box.current;
     if (el && !el.contains(document.activeElement)) {
-      (el.querySelector<HTMLElement>('[autofocus], [data-autofocus]') ?? el.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+      (el.querySelector<HTMLElement>('[autofocus], [data-autofocus]') ?? el.querySelector<HTMLElement>(FOCUSABLE) ?? el).focus();
     }
     // On document, so it runs after the dialog's own fields (a Select closes
     // its menu first and marks the key) and before the cockpit's handler on
@@ -191,17 +192,20 @@ export const DialogActions: React.FC<{ children?: React.ReactNode; cancel?: stri
 // focus, so Enter never removes by accident. onConfirm resolves to nothing
 // when it worked (the dialog closes), or to a refusal to show; a rejection
 // shows its words.
-export const ConfirmDialog: React.FC<{
+export interface ConfirmProps {
   title: string;
   line: React.ReactNode;
-  // A warning above the buttons, such as files not applied yet.
+  // A warning above the buttons.
   warn?: React.ReactNode;
   action: string;
   busyAction: string;
   onConfirm: () => Promise<string | void>;
   onClose: () => void;
   className?: string;
-}> = ({ title, line, warn, action, busyAction, onConfirm, onClose, className }) => {
+  // What the person must know first is still being read: the action waits.
+  wait?: boolean;
+}
+export const ConfirmDialog: React.FC<ConfirmProps> = ({ title, line, warn, action, busyAction, onConfirm, onClose, className, wait }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
@@ -229,21 +233,24 @@ export const ConfirmDialog: React.FC<{
   return (
     <Dialog title={title} onClose={onClose} busy={busy} alert className={`confirm${className ? ` ${className}` : ''}`}>
       <div className="nd-note">{line}</div>
-      {warn && (
-        <Notice kind="warn" className="confirm-warn">
-          {warn}
-        </Notice>
-      )}
-      {error && (
-        <Notice kind="error" className="confirm-refused">
-          {error}
-        </Notice>
-      )}
-      <DialogActions cancelFocus>
-        <Button kind="primary" className="confirm-go" onClick={go} disabled={busy}>
-          {busy ? busyAction : action}
-        </Button>
-      </DialogActions>
+      {/* Beside the buttons, which stay in view however long the line is. */}
+      <div className="nd-foot">
+        {warn && (
+          <Notice kind="warn" className="confirm-warn">
+            {warn}
+          </Notice>
+        )}
+        {error && (
+          <Notice kind="error" className="confirm-refused">
+            {error}
+          </Notice>
+        )}
+        <DialogActions cancelFocus>
+          <Button kind="primary" className="confirm-go" onClick={go} disabled={busy || wait}>
+            {busy ? busyAction : action}
+          </Button>
+        </DialogActions>
+      </div>
     </Dialog>
   );
 };

@@ -2,10 +2,11 @@ import React, { useState } from 'react';
 import { modeOf, SessionDetail, Turn } from '../types';
 import { clip, formatDuration, formatTokens, stateLabel, turnStateClass } from '../utils/format';
 import { Cost } from './Cost';
-import { COPY_TIP, CopyButton, ShieldIcon } from './Icons';
+import { CopyButton } from './Icons';
 import { PanelHead } from './PanelHead';
 import { promptLabel } from '../data/notice';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
+import { MODE_WORD } from '../data/agentMode';
 import { NO_FOLDER, Session } from '../words';
 import { Button } from './Controls';
 import { earlierTurns } from '../data/turnRows';
@@ -16,6 +17,8 @@ interface SessionPanelProps {
   costUsd?: number | null;
   costComplete?: boolean;
   agentName: string;
+  // What each part of that name is, on hover (AgentsDialog agentTip).
+  agentTip?: string;
   onSelectTurn: (turn: Turn) => void;
   // How many turns the session has. It may hold only its newest ones: older
   // says more are left, and onLoadOlder reads a page more.
@@ -31,6 +34,7 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
   costUsd,
   costComplete,
   agentName,
+  agentTip,
   onSelectTurn,
   totalTurns,
   older,
@@ -80,15 +84,13 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
         </div>
         <div className="kvs sess-kvs">
           <span>Agent</span>
-          <span>{agentName}</span>
+          <span title={agentTip}>{agentName}</span>
           <span>Folder</span>
           <span>{session.noFolder ? NO_FOLDER : folder ? folder : <span className="dim">not known</span>}</span>
           {modeOf(session) !== 'direct' && (
             <>
               <span>Mode</span>
-              <span className="s-mode-val" title={COPY_TIP}>
-                <ShieldIcon /> Copy
-              </span>
+              <span>{MODE_WORD[modeOf(session)]}</span>
             </>
           )}
         </div>

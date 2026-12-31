@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { ListFeed, ListName } from '../data/listEvents';
 import { SecretSetter, SecretStatus } from '../types';
 import { PRODUCT } from '../words';
-import { Button, SaveReset } from './Controls';
+import { Button } from './Controls';
 import { Notice } from './Notice';
 
 // A secret AgentBus keeps, such as a vendor's model key (model/<vendor>) or an
@@ -24,14 +25,15 @@ export const statusOf = (e: unknown) => (e as { status?: number } | null)?.statu
 
 export const CHANGED_ELSEWHERE = 'It changed elsewhere. The list was read again.';
 
-// setterWords is who set a secret: the key's name for a person, "an agent" for
+// setterWords is who set a secret: the key's name for a person, with the cockpit
+// sign-in it was done through (the API keys page lists it), "an agent" for
 // a Direct agent's turn, AgentBus for its own. A kind the cockpit does not
 // know, or no setter, says nothing.
 export function setterWords(by: SecretSetter | undefined): string {
   if (!by || typeof by !== 'object') return '';
   switch (by.kind) {
     case 'person':
-      return by.key_name || 'an API key';
+      return `${by.key_name || 'an API key'}${by.signin ? `, sign-in ${by.signin}` : ''}`;
     case 'agent':
       return 'an agent';
     case 'agentbus':
@@ -67,6 +69,40 @@ export function useRead<T>(read: () => Promise<T>): { value: T | undefined; erro
     };
   }, [reload]);
   return { value, error, reload };
+}
+
+// useFollowedRead is useRead kept current by the stream: read again each time
+// the feed says the list changed, and by no timer. One such read runs at a time;
+// a change that comes meanwhile is followed by one more, so the last state wins.
+export function useFollowedRead<T>(feed: ListFeed | undefined, list: ListName, read: () => Promise<T>): ReturnType<typeof useRead<T>> {
+  const it = useRead(read);
+  const reload = useRef(it.reload);
+  reload.current = it.reload;
+  const follow = feed?.follow;
+  useEffect(() => {
+    if (!follow) return;
+    let on = true;
+    let reading = false;
+    let again = false;
+    const heard = async () => {
+      if (reading) {
+        again = true;
+        return;
+      }
+      reading = true;
+      do {
+        again = false;
+        await reload.current();
+      } while (on && again);
+      reading = false;
+    };
+    const stop = follow(list, () => void heard());
+    return () => {
+      on = false;
+      stop();
+    };
+  }, [follow, list]);
+  return it;
 }
 
 // ReadError is a list that could not be read, in the API's words.
@@ -167,9 +203,20 @@ export const SecretField: React.FC<
           spellCheck={false}
           disabled={busy}
         />
-        <SaveReset dirty={typed} saving={busy} onSave={save} onReset={() => setValue('')} small saveClassName="key-save" resetClassName="key-reset" />
+        <Button kind="primary" small className="key-save" onClick={save} disabled={busy || !typed}>
+          {busy ? 'Saving…' : 'Save'}
+        </Button>
         {onCancel && (
-          <Button kind="secondary" small className="key-cancel" onClick={onCancel} disabled={busy}>
+          <Button
+            kind="secondary"
+            small
+            className="key-cancel"
+            onClick={() => {
+              setValue('');
+              onCancel();
+            }}
+            disabled={busy}
+          >
             Cancel
           </Button>
         )}

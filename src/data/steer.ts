@@ -2,7 +2,7 @@
 // session goes to its running turn as a note when the same agent runs that
 // turn; otherwise it queues. The service decides, and the cockpit sends as
 // always. A message offered as a note is pending until a model call takes it;
-// then it is delivered, and stays a message that names the turn that got it.
+// then it is delivered, and shows only inside the turn that got it (SessionNotes).
 // It makes no turn of its own and is never called canceled. If the running
 // turn ends first, the message runs as an ordinary turn.
 //
@@ -18,9 +18,6 @@ export const STEER_API = {
   // GET /api/v0/sessions/{id}/messages/{message}: one message. Its fields.
   messagePath: (session: string, message: string) =>
     `/api/v0/sessions/${encodeURIComponent(session)}/messages/${encodeURIComponent(message)}`,
-  // The same route as the OpenAPI description lists it, any parameter names:
-  // a service that has it steers.
-  messageRoute: /^\/api\/v0\/sessions\/\{[^}]+\}\/messages\/\{[^}]+\}$/,
   state: 'state',
   turn: 'turn',
   deliveredTo: 'delivered_to',
@@ -62,26 +59,19 @@ export function noteBytes(text: string): number {
 // format yet, so a message to their busy turn queues.
 const NO_STEER = new Set(['agy']);
 
-// Whether a service steers: its OpenAPI description lists the message route.
-export function takesSteer(openapi: unknown): boolean {
-  const paths = (openapi as { paths?: Record<string, unknown> })?.paths;
-  return !!paths && Object.keys(paths).some((p) => STEER_API.messageRoute.test(p));
-}
-
 // What a message typed into a session's box does while a turn runs, by the
 // rule (DESIGN_steer step 1): it goes to the running turn as a note when that
 // turn runs on the same agent the message goes to, the agent's harness takes
 // a note, and the message fits one. Otherwise it queues. why: one line when it
 // will wait because the harness takes no note (agy) or it is too long.
 export function steerOf(m: {
-  steers: boolean;
   running?: { agent?: string; agentId?: string };
   agent: string;
   command: boolean;
   text: string;
 }): { steer: boolean; why?: string } {
   const r = m.running;
-  if (!m.steers || !r || m.command) return { steer: false };
+  if (!r || m.command) return { steer: false };
   const runOn = r.agentId ?? r.agent;
   if (!runOn || runOn !== m.agent) return { steer: false };
   if (r.agent && NO_STEER.has(r.agent)) return { steer: false, why: notSteeredLine(STEER_API.notSupported, r.agent) };
@@ -115,7 +105,9 @@ export function sentOf(answer: unknown): Sent {
   return {
     message: str(answer, STEER_API.sentMessage),
     steer: str(answer, STEER_API.sentSteer),
-    pending: str(answer, STEER_API.state) === STEER_API.pending,
+    // One sent again under its key may be delivered already: it waits, as one
+    // offered does, until its turn shows it.
+    pending: [STEER_API.pending, STEER_API.delivered].some((s) => s === str(answer, STEER_API.state)),
   };
 }
 
@@ -154,6 +146,9 @@ export interface SteerNote {
   // The model call that first carried it.
   exchange?: string;
   time: string;
+  // The event that holds it, and its place in the record.
+  event: string;
+  seq?: number;
 }
 
 // The notes the turn was given while it worked, in the order its calls took
@@ -177,8 +172,27 @@ export function givenNotes(events: CockpitEvent[] | undefined): SteerNote[] {
       const said = (n && (message ? readMessage(n)?.text : n.body)) ?? text;
       // Only the record says AgentBus sent it: anyone's words can look so.
       const notice = (from?.kind === STEER_API.agentbus && readNotice(said)) || undefined;
-      out.push({ message, from, text: notice?.body ?? said, notice, exchange: e.exchange, time: e.time });
+      out.push({ message, from, text: notice?.body ?? said, notice, exchange: e.exchange, time: e.time, event: e.id, seq: e.seq });
     }
+  }
+  return out;
+}
+
+// The notes held for a session's turns, by turn id, in the record's order. This
+// alone says what a turn shows it was given: the conversation draws a turn's
+// notes from here, and asks here whether a sent message has left the queue.
+export type SessionNotes = Readonly<Record<string, SteerNote[]>>;
+
+// Joins the notes in events to those held, each once. A turn with none new
+// keeps its list, and with none at all the whole is the same object.
+export function addNotes(held: SessionNotes, events: CockpitEvent[]): SessionNotes {
+  let out = held;
+  for (const e of events) {
+    const notes = e.turn ? givenNotes([e]) : [];
+    if (notes.length === 0 || out[e.turn!]?.some((n) => n.event === e.id)) continue;
+    const all = [...(out[e.turn!] ?? []), ...notes];
+    all.sort((a, b) => (a.seq !== undefined && b.seq !== undefined ? a.seq - b.seq : 0) || Date.parse(a.time) - Date.parse(b.time));
+    out = { ...out, [e.turn!]: all };
   }
   return out;
 }
