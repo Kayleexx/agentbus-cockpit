@@ -7,7 +7,7 @@
 //   codex A:  exec (two exec_command steps), exec (apply_patch + command).
 import { describe, expect, it, beforeEach } from 'vitest';
 import raw from '../../testdata/live-turns-2026-11-07.jsonl?raw';
-import { codexExits, describeTool, eventsNow, formatElapsed, liveStatus, noteEventTime, resetClock, shortPath, toolGroups, toolResult } from '../data/liveStatus';
+import { codexExits, describeTool, eventsNow, formatElapsed, liveStatus, noteEventTime, printed, resetClock, shortPath, toolGroups, toolResult } from '../data/liveStatus';
 import { turnDetail } from '../data/turns';
 import { CockpitEvent } from '../types';
 
@@ -316,5 +316,16 @@ describe('helpers', () => {
     noteEventTime('2026-11-07T10:00:00Z', Date.parse('2026-11-07T10:05:00Z')); // a resent old event
     noteEventTime('2026-11-07T10:06:00Z', Date.parse('2026-11-07T10:06:00.008Z'));
     expect(eventsNow(Date.parse('2026-11-07T10:07:00.008Z'))).toBe(Date.parse('2026-11-07T10:07:00Z'));
+  });
+});
+
+describe('printed', () => {
+  it('drops blank lines before and after the output, and keeps an indent', () => {
+    const card = {
+      label: 'Run',
+      result: { text: 'ok', failed: false },
+      pair: { requested: { tool_name: 'Bash' }, completed: { tool_output: '\n  \n  one  two\nthree  \n\n' } },
+    } as unknown as Parameters<typeof printed>[0];
+    expect(printed(card)).toEqual(['  one  two', 'three']);
   });
 });

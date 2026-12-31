@@ -80,6 +80,20 @@ describe('live status on screen', () => {
     r.unmount();
   });
 
+  it('stays on Tool calls when a step is opened before the turn details are in', async () => {
+    const rows = recorded.filter((e) => e.turn === TURN);
+    const [turn] = buildTurns(rows[0].session, rows);
+    const asked = rows.find((e) => e.kind === 'tool.requested')!;
+    const r = await render(<RightPanel turn={turn} totalTurns={1} />);
+    await click(Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((t) => t.textContent === 'Tools'));
+    const selection = { id: asked.id, nonce: 1 };
+    await act(async () => r.root.render(<RightPanel turn={{ ...turn, detail: undefined }} totalTurns={1} selection={selection} />));
+    await act(async () => r.root.render(<RightPanel turn={turn} totalTurns={1} selection={selection} />));
+    expect(text(r, '#d-tabs .tab.on')).toBe('Tools');
+    expect(q(r, '#d-body .tcard.sel')).not.toBeNull();
+    r.unmount();
+  });
+
   const chatAt = async (rows: CockpitEvent[]) => {
     vi.useFakeTimers();
     at(rows[rows.length - 1], 1000);

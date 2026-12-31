@@ -310,7 +310,8 @@ export function printed(card: ToolCard): string[] {
   }
   // Claude's words for a command that printed nothing.
   if (out === '(Bash completed with no output)') return [];
-  return lines(out.replace(/^\s*\n|\s+$/g, ''));
+  // Two steps: one pattern for both ends backtracks on a long run of spaces.
+  return lines(out.replace(/^\s*\n/, '').trimEnd());
 }
 
 // The tools a turn ran, grouped by the reply that asked for them, oldest first.
