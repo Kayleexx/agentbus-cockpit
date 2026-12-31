@@ -700,7 +700,7 @@ const Step: React.FC<{ card: ToolCard; running: boolean; onOpen: () => void }> =
           )}
         </span>
         {out.length > 0 && (
-          <span className="out">
+          <span className="out" aria-hidden>
             {out.slice(0, OUTPUT_LINES).join('\n')}
             {more > 0 && `\n+${more} ${more === 1 ? 'line' : 'lines'}`}
           </span>
@@ -987,15 +987,15 @@ const TurnBlock = React.memo(function TurnBlock({
 
         {during}
 
-        {steps.length > 0 &&
-          (showLive ? (
-            <>
-              {earlier > 0 && fold(`${earlier} earlier ${earlier === 1 ? 'step' : 'steps'}`, steps.slice(0, earlier))}
-              {stepList(steps.slice(-STEPS_SHOWN))}
-            </>
-          ) : (
-            fold(`${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`, steps)
-          ))}
+        {showLive ? (
+          <>
+            {earlier > 0 && fold(`${earlier} earlier ${earlier === 1 ? 'step' : 'steps'}`, steps.slice(0, earlier))}
+            {/* There before the first step, so a screen reader hears each one added. */}
+            <div aria-live="polite">{steps.length > 0 && stepList(steps.slice(-STEPS_SHOWN))}</div>
+          </>
+        ) : (
+          steps.length > 0 && fold(`${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`, steps)
+        )}
 
         {showLive && (
           <div className="m-live">

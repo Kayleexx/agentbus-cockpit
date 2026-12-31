@@ -182,6 +182,13 @@ describe('live status on screen', () => {
     r.unmount();
   });
 
+  it('has the region that announces steps in place before the first one', async () => {
+    const first = events.findIndex((e) => e.kind === 'tool.requested');
+    const r = await chatAt(events.slice(0, first + 1));
+    expect(text(r, '#convo .tb [aria-live="polite"]')).toBe('');
+    r.unmount();
+  });
+
   it('lists the last five steps of a long turn and counts the earlier ones', async () => {
     const asked = events.find((e) => e.kind === 'tool.requested' && e.tool_name === 'Read')!;
     const done = events.find((e) => e.kind === 'tool.completed' && e.tool_id === asked.tool_id)!;
@@ -192,7 +199,8 @@ describe('live status on screen', () => {
     rows.splice(rows.indexOf(done) + 1, 0, ...more);
     const r = await chatAt(rows);
     // Seven reads, one edit, one run: nine steps. The older four fold away.
-    expect(r.container.querySelectorAll('#convo .tb > .m-steps li')).toHaveLength(5);
+    expect(r.container.querySelectorAll('#convo .tb [aria-live="polite"] li')).toHaveLength(5);
+    expect(q(r, '#convo .tb [aria-live="polite"] .m-fold')).toBeNull();
     expect(text(r, '#convo .tb .m-fold summary')).toBe('4 earlier steps');
     expect(steps(r, '#convo .tb .m-fold')).toHaveLength(4);
     expect(steps(r)).toHaveLength(9);
