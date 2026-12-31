@@ -29,8 +29,13 @@ const text = (r: { container: HTMLElement }, sel: string) => q(r, sel)?.textCont
 // by how fast the machine is, and a slow run may never catch up with it.
 const at = (e: CockpitEvent, plusMs = 0) => vi.setSystemTime(Date.parse(e.time) + plusMs);
 // The chat's list of the running turn's steps: what each did and how it went.
-const steps = (r: { container: HTMLElement }) =>
-  Array.from(r.container.querySelectorAll('#convo .tb .m-steps li')).map((li) => [li.querySelector('.k')?.textContent, li.lastElementChild?.textContent]);
+const steps = (r: { container: HTMLElement }, within = '#convo .tb') =>
+  Array.from(r.container.querySelectorAll(`${within} .m-steps li`)).map((li) => [li.querySelector('.k')?.textContent, li.querySelector('.how')?.textContent ?? '']);
+// The events with the Bash call's result saying `output`.
+const printing = (output: string) => {
+  const bash = events.find((e) => e.kind === 'tool.requested' && e.tool_name === 'Bash')!;
+  return events.map((e) => (e.kind === 'tool.completed' && e.tool_id === bash.tool_id ? { ...e, tool_output: output, tool_error: false } : e));
+};
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -87,7 +92,7 @@ describe('live status on screen', () => {
 
   it('leaves the one open step to the live line, and lists only the finished ones', async () => {
     const r = await chatAt(events.slice(0, cut - 1));
-    expect(steps(r)).toEqual([['Read', 'ok']]);
+    expect(steps(r)).toEqual([['Read', '']]);
     r.unmount();
   });
 
@@ -131,6 +136,29 @@ describe('live status on screen', () => {
     r.unmount();
   });
 
+  it('shows the first lines a command printed, and no lines of a file', async () => {
+    const r = await chatAt(printing('one\ntwo\nthree\nfour\nfive\n'));
+    const [read, , run] = Array.from(r.container.querySelectorAll('#convo .tb .m-steps li'));
+    expect(run.querySelector('.out')!.textContent).toBe('one\ntwo\nthree\n+2 lines');
+    expect(read.querySelector('.out')).toBeNull();
+    r.unmount();
+  });
+
+  it('shows nothing under a command that printed nothing', async () => {
+    const r = await chatAt(printing('(Bash completed with no output)'));
+    expect(q(r, '#convo .tb .m-steps .out')).toBeNull();
+    r.unmount();
+  });
+
+  it('opens a step whole on the Tool calls tab', async () => {
+    const r = await chatAt(printing('one\ntwo\nthree\nfour\nfive\n'));
+    await click(q(r, '#convo .tb .m-steps li:nth-child(3) button'));
+    await flush();
+    expect(q(r, '#d-tabs .tab.on')!.textContent).toContain('Tool');
+    expect(q(r, '#d-body .tcard.sel[data-tool="Bash"] .tcard-open')!.textContent).toContain('five');
+    r.unmount();
+  });
+
   it('says in a few words why a step failed', async () => {
     const rows = events.slice(0, cut).map((e) =>
       e.kind === 'tool.completed' ? { ...e, tool_error: true, tool_output: 'File does not exist. Note: your current working directory is /a/b.' } : e
@@ -149,9 +177,11 @@ describe('live status on screen', () => {
     const rows = events.slice(0, cut);
     rows.splice(rows.indexOf(done) + 1, 0, ...more);
     const r = await chatAt(rows);
-    // Seven reads, one edit, one run: nine steps.
-    expect(steps(r)).toHaveLength(6);
-    expect(q(r, '#convo .tb .m-steps li')!.textContent).toBe('4 earlier steps');
+    // Seven reads, one edit, one run: nine steps. The older four fold away.
+    expect(r.container.querySelectorAll('#convo .tb > .m-steps li')).toHaveLength(5);
+    expect(text(r, '#convo .tb .m-fold summary')).toBe('4 earlier steps');
+    expect(steps(r, '#convo .tb .m-fold')).toHaveLength(4);
+    expect(steps(r)).toHaveLength(9);
     r.unmount();
   });
 
@@ -176,7 +206,7 @@ describe('live status on screen', () => {
     expect(r.container.querySelectorAll('#convo .tb .m-live')).toHaveLength(1);
     expect(text(r, '#convo .tb .m-live')).toBe('2 tools running · 1s');
     // Two tools are open, so the list says which.
-    expect(steps(r)).toEqual([['Read', 'ok'], ['Edit', 'running'], ['Run', 'running']]);
+    expect(steps(r)).toEqual([['Read', ''], ['Edit', 'running'], ['Run', 'running']]);
     expect(q(r, '#convo .tb .m-agent')).toBeNull();
     expect(q(r, '#convo .tb .tb-state')).toBeNull();
 
@@ -222,7 +252,9 @@ describe('live status on screen', () => {
     // The last reply: it replaces the line.
     await pushUntil((e) => e.kind === 'turn.completed');
     expect(q(r, '#convo .tb .m-live')).toBeNull();
-    expect(q(r, '#convo .tb .m-steps')).toBeNull();
+    // The steps stay, folded under the reply's place.
+    expect(text(r, '#convo .tb .m-fold summary')).toBe('3 steps');
+    expect(q(r, '#convo .tb .m-fold')!.hasAttribute('open')).toBe(false);
     expect(text(r, '#convo .tb .m-agent')).toContain('hi world');
     expect(text(r, '#d-head .cost-live')).toBe('$0.28+$0.01');
 

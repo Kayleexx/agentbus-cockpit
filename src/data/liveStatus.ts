@@ -298,6 +298,21 @@ function visible(events: CockpitEvent[]): CockpitEvent[] {
   return events.filter((e) => !e.probe);
 }
 
+// The lines a command or search printed, for the chat's preview. A file
+// tool's result is the file or a confirmation, and a failure already says why.
+export function printed(card: ToolCard): string[] {
+  const done = card.pair.completed;
+  if (!done || card.result?.failed || FILE_TOOLS[card.pair.requested.tool_name ?? ''] || typeof done.tool_output !== 'string') return [];
+  let out = done.tool_output;
+  if (card.script !== undefined) {
+    const steps = codexExits(out);
+    out = steps.length ? steps.map((s) => (s.output ?? '').trimEnd()).filter(Boolean).join('\n') : codexPlainOutput(out);
+  }
+  // Claude's words for a command that printed nothing.
+  if (out === '(Bash completed with no output)') return [];
+  return lines(out.replace(/^\s*\n|\s+$/g, ''));
+}
+
 // The tools a turn ran, grouped by the reply that asked for them, oldest first.
 export function toolGroups(detail: TurnDetail, folder?: string): ToolGroup[] {
   const calls = detail.modelCalls.filter((p) => !p.requested.probe);

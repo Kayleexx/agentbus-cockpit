@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Again, SendFailure, sendFailure } from '../data/unsent';
-import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow, toolGroups } from '../data/liveStatus';
+import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow, printed, ToolCard, toolGroups } from '../data/liveStatus';
 import { harnessName, neverStarted, turnDetail, turnNotes } from '../data/turns';
 import { Answer, CockpitEvent, Level, placeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, SessionPlace, ShellRun, Started, Turn, TurnOrigin } from '../types';
 import { useNow } from '../utils/useNow';
@@ -48,6 +48,8 @@ interface ConvoColumnProps {
   // Opens a failed turn where its panel shows the whole error. Absent: as
   // onSelectTurn.
   onOpenError?: (turn: Turn) => void;
+  // A step of a turn, shown whole in the turn panel.
+  onOpenStep?: (turn: Turn, eventId: string) => void;
   // The selected level. While the panel is open on a turn or one of its
   // calls, that turn carries the mark; at the session level, and while the
   // panel is closed, nothing here does.
@@ -663,8 +665,50 @@ export const NO_MORE_TURNS = `This ${SESSION} takes no more turns.`;
 // The props of one turn in the conversation. Each is a plain value or one
 // that keeps its identity while the person types, so TurnBlock renders a
 // turn again only when something about that turn changed.
-// The chat lists this many of a running turn's steps; the Tools tab has all.
+// The chat lists this many of a running turn's steps, the older ones folded.
 const STEPS_SHOWN = 5;
+const OUTPUT_LINES = 3;
+
+// One step in the chat: what it did, how it went unless it went well, and what
+// a command printed. A click shows the whole of it in the turn panel.
+const Step: React.FC<{ card: ToolCard; running: boolean; onOpen: () => void }> = ({ card, running, onOpen }) => {
+  const r = card.result;
+  // A script has no target: its first line says what it did.
+  const what = card.target || card.script?.trim().split('\n')[0];
+  // The first sentence of why: what follows is advice to the agent.
+  const how = !r ? (running ? 'running' : 'no result') : r.failed ? r.text + (r.why ? ` · ${r.why.split('. ')[0]}` : '') : '';
+  const out = printed(card);
+  const more = out.length - OUTPUT_LINES;
+  return (
+    <li>
+      <button
+        type="button"
+        className="m-step"
+        aria-label={[card.label, what, how].filter(Boolean).join(' ')}
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen();
+        }}
+      >
+        <span className="m-step-h">
+          <span className="k">{card.label}</span>
+          <code title={card.script ?? card.full ?? card.target}>{what}</code>
+          {how && (
+            <span className={`how ${r?.failed ? 'bad' : 'dim'}`} title={r?.why}>
+              {how}
+            </span>
+          )}
+        </span>
+        {out.length > 0 && (
+          <span className="out">
+            {out.slice(0, OUTPUT_LINES).join('\n')}
+            {more > 0 && `\n+${more} ${more === 1 ? 'line' : 'lines'}`}
+          </span>
+        )}
+      </button>
+    </li>
+  );
+};
 
 interface TurnBlockProps {
   turn: Turn;
@@ -688,6 +732,7 @@ interface TurnBlockProps {
   stopping: boolean;
   onSelect: (turn: Turn) => void;
   onOpenError: (turn: Turn) => void;
+  onOpenStep: (turn: Turn, eventId: string) => void;
   onOpenSession?: (sessionId: string) => void;
   onOpenTurn?: OpenTurn;
   onStopAsked?: (turn: string) => Promise<'stopping' | 'not-running'>;
@@ -716,6 +761,7 @@ const TurnBlock = React.memo(function TurnBlock({
   stopping,
   onSelect,
   onOpenError,
+  onOpenStep,
   onOpenSession,
   onOpenTurn,
   onStopAsked,
@@ -743,15 +789,28 @@ const TurnBlock = React.memo(function TurnBlock({
   const showLive =
     live && turnAtWork(turn.state) && !(status && !status.running && answer) && !(status?.state === 'finishing' && answer);
   const replyIn = live && turnAtWork(turn.state) && !showLive;
-  // The running turn's steps. The live line already names a single open one,
-  // so an open step is listed only when there are several.
-  const tools = useMemo(
-    () => (liveEvents ? toolGroups(turnDetail(liveEvents), turn.folder).flatMap((g) => g.tools) : []),
-    [liveEvents, turn.folder]
-  );
+  // The turn's steps, from its events. While it runs, the live line already
+  // names a single open one, so an open step is listed only when there are several.
+  const tools = useMemo(() => {
+    const read = liveEvents ? turnDetail(liveEvents) : detail;
+    return read ? toolGroups(read, turn.folder).flatMap((g) => g.tools) : [];
+  }, [liveEvents, detail, turn.folder]);
   const openTools = tools.filter((t) => !t.result).length;
-  const steps = tools.filter((t) => t.result || openTools > 1);
+  const steps = showLive ? tools.filter((t) => t.result || openTools > 1) : tools;
   const earlier = steps.length - STEPS_SHOWN;
+  const stepList = (cards: ToolCard[]) => (
+    <ul className="m-steps" aria-label="Steps">
+      {cards.map((card) => (
+        <Step key={card.pair.requested.id} card={card} running={turnAtWork(turn.state)} onOpen={() => onOpenStep(turn, card.pair.requested.id)} />
+      ))}
+    </ul>
+  );
+  const fold = (label: string, cards: ToolCard[]) => (
+    <details className="m-fold" onClick={(e) => e.stopPropagation()}>
+      <summary>{label}</summary>
+      {stepList(cards)}
+    </details>
+  );
   // The stream can have the next reply before the single-turn read catches
   // up. Keep the last recorded answer above the live step until that answer
   // is itself shown below. Event text can be shorter than the full reply.
@@ -928,27 +987,15 @@ const TurnBlock = React.memo(function TurnBlock({
 
         {during}
 
-        {showLive && steps.length > 0 && (
-          <ul className="m-steps" aria-label="Steps">
-            {earlier > 0 && (
-              <li className="dim">
-                {earlier} earlier {earlier === 1 ? 'step' : 'steps'}
-              </li>
-            )}
-            {steps.slice(-STEPS_SHOWN).map((t) => (
-              <li key={t.pair.requested.id}>
-                <span className="k">{t.label}</span>
-                {/* A script has no target: its first line says what it did. */}
-                <code title={t.script ?? t.full ?? t.target}>{t.target || t.script?.trim().split('\n')[0]}</code>
-                <span className={t.result?.failed ? 'bad' : 'dim'} title={t.result?.why}>
-                  {t.result?.text ?? 'running'}
-                  {/* The first sentence: what follows is advice to the agent. */}
-                  {t.result?.why && ` · ${t.result.why.split('. ')[0]}`}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
+        {steps.length > 0 &&
+          (showLive ? (
+            <>
+              {earlier > 0 && fold(`${earlier} earlier ${earlier === 1 ? 'step' : 'steps'}`, steps.slice(0, earlier))}
+              {stepList(steps.slice(-STEPS_SHOWN))}
+            </>
+          ) : (
+            fold(`${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`, steps)
+          ))}
 
         {showLive && (
           <div className="m-live">
@@ -1048,6 +1095,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   selectedTurn,
   onSelectTurn,
   onOpenError,
+  onOpenStep,
   level = 'turn',
   panelOpen = true,
   agentName,
@@ -1198,10 +1246,11 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // caller may pass new ones on each of its renders; these call the latest,
   // so a caller's render that leaves the turns as they were renders none of
   // them again. One the caller does not give stays absent.
-  const latest = useRef({ onSelectTurn, onOpenError, onOpenSession, onOpenTurn, onStopAsked });
-  latest.current = { onSelectTurn, onOpenError, onOpenSession, onOpenTurn, onStopAsked };
+  const latest = useRef({ onSelectTurn, onOpenError, onOpenStep, onOpenSession, onOpenTurn, onStopAsked });
+  latest.current = { onSelectTurn, onOpenError, onOpenStep, onOpenSession, onOpenTurn, onStopAsked };
   const selectTurn = useCallback((t: Turn) => latest.current.onSelectTurn(t), []);
   const openError = useCallback((t: Turn) => (latest.current.onOpenError ?? latest.current.onSelectTurn)(t), []);
+  const openStep = useCallback((t: Turn, id: string) => (latest.current.onOpenStep ? latest.current.onOpenStep(t, id) : latest.current.onSelectTurn(t)), []);
   const openSessionOf = useCallback((id: string) => latest.current.onOpenSession?.(id), []);
   const openTurnOf = useCallback<OpenTurn>((s, t, e) => latest.current.onOpenTurn?.(s, t, e) ?? Promise.resolve(false), []);
   const stopAsked = useCallback(
@@ -2101,6 +2150,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   stopping={!!stopping?.has(turn.id)}
                   onSelect={selectTurn}
                   onOpenError={openError}
+                  onOpenStep={openStep}
                   onOpenSession={onOpenSession ? openSessionOf : undefined}
                   onOpenTurn={onOpenTurn ? openTurnOf : undefined}
                   onStopAsked={onStopAsked ? stopAsked : undefined}
