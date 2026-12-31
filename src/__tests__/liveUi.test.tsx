@@ -114,6 +114,7 @@ describe('live status on screen', () => {
     await click(q(r, '#convo .tb'));
     await click(Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((t) => t.textContent === 'Tools'));
     expect(q(r, '#d-body .tcard .t')!.getAttribute('title')).toBe(whole.file_path);
+    expect(q(r, '#d-body .tcard .t')!.textContent).toBe(whole.file_path);
     r.unmount();
   });
 

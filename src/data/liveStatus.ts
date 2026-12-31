@@ -68,7 +68,7 @@ export interface ToolCard {
   label: string;
   // The file path (shortened to the turn's folder), the command, or the pattern.
   target: string;
-  // The whole target, for hover, when the shown one was cut.
+  // The whole target, when `target` was cut: for hover and for the Tools tab.
   full?: string;
   // Edit: the lines taken out and put in, from the tool input.
   diff?: { del: string[]; add: string[] };
