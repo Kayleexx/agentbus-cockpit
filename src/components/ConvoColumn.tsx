@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Again, SendFailure, sendFailure } from '../data/unsent';
 import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow, printed, ToolCard, toolGroups } from '../data/liveStatus';
 import { harnessName, neverStarted, turnDetail, turnNotes } from '../data/turns';
@@ -679,12 +679,14 @@ const Step: React.FC<{ card: ToolCard; running: boolean; onOpen: () => void }> =
   const how = !r ? (running ? 'running' : 'no result') : r.failed ? r.text + (r.why ? ` · ${r.why.split('. ')[0]}` : '') : '';
   const out = printed(card);
   const more = out.length - OUTPUT_LINES;
+  const outId = useId();
   return (
     <li>
       <button
         type="button"
         className="m-step"
         aria-label={[card.label, what, how].filter(Boolean).join(' ')}
+        aria-describedby={out.length > 0 ? outId : undefined}
         onClick={(e) => {
           e.stopPropagation();
           onOpen();
@@ -700,7 +702,7 @@ const Step: React.FC<{ card: ToolCard; running: boolean; onOpen: () => void }> =
           )}
         </span>
         {out.length > 0 && (
-          <span className="out" aria-hidden>
+          <span className="out" id={outId} aria-hidden>
             {out.slice(0, OUTPUT_LINES).join('\n')}
             {more > 0 && `\n+${more} ${more === 1 ? 'line' : 'lines'}`}
           </span>

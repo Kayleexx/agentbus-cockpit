@@ -154,6 +154,8 @@ describe('live status on screen', () => {
     const r = await chatAt(printing('one\ntwo\nthree\nfour\nfive\n'));
     const [read, , run] = Array.from(r.container.querySelectorAll('#convo .tb .m-steps li'));
     expect(run.querySelector('.out')!.textContent).toBe('one\ntwo\nthree\n+2 lines');
+    const described = run.querySelector('button')!.getAttribute('aria-describedby')!;
+    expect(r.container.querySelector(`[id="${described}"]`)).toBe(run.querySelector('.out'));
     expect(read.querySelector('.out')).toBeNull();
     r.unmount();
   });

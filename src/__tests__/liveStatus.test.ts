@@ -328,4 +328,15 @@ describe('printed', () => {
     } as unknown as Parameters<typeof printed>[0];
     expect(printed(card)).toEqual(['  one  two', 'three']);
   });
+
+  // As the recorded script does: text(r.output); text({exit_code:r.exit_code}).
+  it('keeps what a script printed itself when the exit code comes alone after it', () => {
+    const card = {
+      label: 'exec',
+      script: 'text(r.output); text({exit_code:r.exit_code});',
+      result: { text: 'ok', failed: false },
+      pair: { requested: { tool_name: 'exec' }, completed: { tool_output: 'Script completed\nWall time 0.3 seconds\nOutput:\nhello {name}\n{"exit_code":0}' } },
+    } as unknown as Parameters<typeof printed>[0];
+    expect(printed(card)).toEqual(['hello {name}']);
+  });
 });

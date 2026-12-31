@@ -306,7 +306,9 @@ export function printed(card: ToolCard): string[] {
   let out = done.tool_output;
   if (card.script !== undefined) {
     const steps = codexExits(out);
-    out = steps.length ? steps.map((s) => (s.output ?? '').trimEnd()).filter(Boolean).join('\n') : codexPlainOutput(out);
+    const said = steps.map((s) => (s.output ?? '').trimEnd()).filter(Boolean).join('\n');
+    // A script can print the text itself, then the exit code in its own object.
+    out = said || codexPlainOutput(out).replace(/\{[^{}]*\}/g, (o) => (o.includes('"exit_code":') ? '' : o));
   }
   // Claude's words for a command that printed nothing.
   if (out === '(Bash completed with no output)') return [];
